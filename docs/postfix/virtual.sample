@@ -14,15 +14,18 @@
 #
 # Every address NOT listed here is rejected at RCPT time, before any content
 # is accepted. That is what keeps this host free of a filtering stack.
+#
+# For a REGISTERED sending domain, bounces@, abuse@, postmaster@ and
+# no-reply@ need no line here: `postbud relay-maps` answers them from the
+# registry (see main.cf.sample). This file is for what registration does
+# not imply, such as dmarc@ below.
 
 # bounces@ is not decoration: postbud sets it as the SMTP envelope sender
 # (BOUNCE_MAILBOX) on every message it hands over, and a DSN comes back to
-# the envelope sender rather than to the From: header. Leave this out and
-# bounces arrive at the From: address instead -- which is aliased to a
-# person below, so they land in somebody's inbox and the suppression list
-# is never fed. Nothing breaks visibly; the mail simply teaches postbud
-# nothing.
-bounces@example.com      postbud-bounce:
-abuse@example.com        admin@example.com
-postmaster@example.com   admin@example.com
+# the envelope sender rather than to the From: header. Leave it out and
+# bounces arrive at the From: address instead -- aliased to a person, so
+# they land in somebody's inbox and the suppression list is never fed.
+# For a registered domain relay-maps answers it as a mailbox delivered by
+# `virtual_transport = postbud-bounce`; list it in virtual_recipients only
+# for a domain that receives without being registered.
 dmarc@example.com        admin@example.com

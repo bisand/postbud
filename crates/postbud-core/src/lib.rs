@@ -11,6 +11,7 @@ pub mod dmarc;
 pub mod dnscheck;
 pub mod dsn;
 pub mod rdns;
+pub mod relaymaps;
 pub mod relayqueue;
 pub mod retry;
 pub mod showq;

@@ -86,7 +86,8 @@ volume to mean anything — but the streams should be distinguishable.
 - **Google Postmaster Tools** — verify the sending domains.
 
 Both require a reachable `abuse@`, which is one of the reasons the relay's
-RCPT allowlist exists (`docs/postfix/virtual.sample`).
+RCPT allowlist exists (`postbud relay-maps` serves it for every
+registered domain; `docs/postfix/virtual.sample` holds the extras).
 
 ## The thing that has no DNS fix
 

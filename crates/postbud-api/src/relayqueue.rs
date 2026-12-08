@@ -15,6 +15,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use serde::Serialize;
+use serde_json::json;
 
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
@@ -42,9 +43,22 @@ pub async fn ingest(
     headers: HeaderMap,
     body: String,
 ) -> ApiResult<Json<QueueResponse>> {
+    relay_only(&state, &headers)?;
+    let entries = postbud_core::relayqueue::parse(&body);
+    let result = postbud_db::relayqueue::reconcile(&state.pool, &entries, GRACE_SECS).await?;
+
+    Ok(Json(QueueResponse {
+        queued: result.queued,
+        delivered: result.delivered,
+        unmatched: result.unmatched,
+    }))
+}
+
+/// The relay's credential: the bounce token, for the reason above.
+fn relay_only(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
     let Some(expected) = state.bounce_token.as_deref() else {
         return Err(ApiError::Internal(anyhow::anyhow!(
-            "BOUNCE_INGEST_TOKEN is not configured; refusing to ingest"
+            "BOUNCE_INGEST_TOKEN is not configured; refusing the relay"
         )));
     };
 
@@ -58,13 +72,23 @@ pub async fn ingest(
     if postbud_core::apikey::hash(presented) != postbud_core::apikey::hash(expected) {
         return Err(ApiError::Unauthorized);
     }
+    Ok(())
+}
 
-    let entries = postbud_core::relayqueue::parse(&body);
-    let result = postbud_db::relayqueue::reconcile(&state.pool, &entries, GRACE_SECS).await?;
-
-    Ok(Json(QueueResponse {
-        queued: result.queued,
-        delivered: result.delivered,
-        unmatched: result.unmatched,
-    }))
+/// `GET /v1/relay/domains` — the active sending domains, lowercase, which
+/// `postbud relay-maps` serves to Postfix (see `postbud_core::relaymaps`).
+///
+/// Behind the relay token although a domain list is no secret: it is
+/// still the full list of who this installation sends for.
+pub async fn domains(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    relay_only(&state, &headers)?;
+    let domains: Vec<String> = postbud_db::domain::list(&state.pool)
+        .await?
+        .into_iter()
+        .map(|d| d.domain.to_ascii_lowercase())
+        .collect();
+    Ok(Json(json!({ "domains": domains })))
 }

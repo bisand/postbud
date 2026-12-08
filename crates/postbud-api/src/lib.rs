@@ -60,6 +60,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/suppressions/{id}", delete(suppressions::remove))
         .route("/v1/bounces", post(bounces::ingest))
         .route("/v1/relay/queue", post(relayqueue::ingest))
+        .route("/v1/relay/domains", get(relayqueue::domains))
         .merge(admin::router())
         // A panic in one request becomes a 500, never a dead process that
         // stops delivering everyone else's mail.
