@@ -308,6 +308,7 @@ async fn suppressions(
     let address = q.address.as_deref().filter(|a| !a.is_empty());
     let rows = admin::suppressions(
         &state.pool,
+        &state.address_key,
         address,
         q.include_removed,
         q.before_id,
@@ -341,6 +342,7 @@ async fn suppress_add(
     // "blocked by admin" is a shrug.
     suppression::add(
         &state.pool,
+        &state.address_key,
         req.tenant_id,
         &address,
         "manual",
@@ -378,6 +380,8 @@ struct TenantCreate {
     name: String,
     from_domains: Vec<String>,
     note: Option<String>,
+    /// Days personal data is kept; 30 when unset.
+    retention_days: Option<i32>,
 }
 
 fn clean_domains(raw: &[String]) -> Result<Vec<String>, ApiError> {
@@ -411,11 +415,17 @@ async fn tenant_create(
         return Err(ApiError::BadRequest("name is required".into()));
     }
     let domains = clean_domains(&req.from_domains)?;
+    if req.retention_days.is_some_and(|d| d < 1) {
+        return Err(ApiError::BadRequest(
+            "retention_days must be at least 1".into(),
+        ));
+    }
 
     let (created, key) = tenant::create(
         &state.pool,
         name,
         &domains,
+        req.retention_days.unwrap_or(30),
         req.note.as_deref(),
         &admin.actor,
     )

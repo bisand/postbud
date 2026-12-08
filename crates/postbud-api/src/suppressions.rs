@@ -25,6 +25,8 @@ pub struct ListQuery {
 #[derive(Debug, Serialize)]
 pub struct Entry {
     pub id: i64,
+    /// `***@domain`: the list keeps a keyed hash, not the address. Look
+    /// one up with `?address=`.
     pub address: String,
     pub reason: String,
     pub source: String,
@@ -41,7 +43,13 @@ pub async fn list(
     Tenant(tenant): Tenant,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<Vec<Entry>>> {
-    let entries = suppression::list(&state.pool, tenant.id, query.address.as_deref()).await?;
+    let entries = suppression::list(
+        &state.pool,
+        &state.address_key,
+        tenant.id,
+        query.address.as_deref(),
+    )
+    .await?;
     Ok(Json(
         entries
             .into_iter()
@@ -80,6 +88,7 @@ pub async fn add(
 
     suppression::add(
         &state.pool,
+        &state.address_key,
         Some(tenant.id),
         &address,
         "manual",

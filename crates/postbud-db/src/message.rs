@@ -63,10 +63,15 @@ pub struct Accepted {
 /// 4. Workers are notified — inside the transaction, so the wake-up
 ///    cannot arrive before the row it refers to is visible, and cannot
 ///    arrive at all if the transaction rolls back.
-pub async fn accept(pool: &PgPool, msg: &NewMessage) -> anyhow::Result<Accepted> {
+pub async fn accept(
+    pool: &PgPool,
+    key: &postbud_core::address::AddressKey,
+    msg: &NewMessage,
+) -> anyhow::Result<Accepted> {
     let mut tx = pool.begin().await.context("beginning accept transaction")?;
 
-    let suppressed = suppression::is_suppressed_tx(&mut tx, msg.tenant_id, &msg.rcpt_to).await?;
+    let suppressed =
+        suppression::is_suppressed_tx(&mut tx, key, msg.tenant_id, &msg.rcpt_to).await?;
     let status = if suppressed { "suppressed" } else { "queued" };
 
     let inserted = sqlx::query(
@@ -491,43 +496,91 @@ pub async fn status(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> anyhow::Result<
     }))
 }
 
-/// Blank the bodies and attachments of finished messages older than
-/// `days`.
+/// What one purge pass did.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Purged {
+    pub messages: u64,
+    pub bounces: u64,
+}
+
+/// Erase the personal data of finished messages older than their
+/// tenant's `retention_days`.
 ///
-/// Message bodies are personal data: invoices carry names, addresses and
-/// amounts. The DELIVERY RECORD is kept forever — that is the operational
-/// history, and it holds no content. The content itself has no reason to
-/// outlive the delivery it existed for.
-pub async fn purge_bodies(pool: &PgPool, days: i64) -> anyhow::Result<u64> {
+/// Content goes (body, subject, sender display name, attachments) and
+/// every address -- recipient, Reply-To, and any quoted in SMTP or DSN
+/// text -- becomes `***@domain`. What is left is the delivery record:
+/// status, timestamps, tenant, queue id, codes. It answers "how much did
+/// we send and how did it go" and identifies nobody.
+///
+/// The retention is the tenant's because postbud processes this data on
+/// the tenant's behalf (GDPR Art. 28); the tenant, as controller, decides
+/// how long it lives and can then say so to its users. A bounce report
+/// that matched no message has no tenant to ask, and is kept for
+/// `orphan_days`.
+pub async fn purge(pool: &PgPool, orphan_days: i64) -> anyhow::Result<Purged> {
     let mut tx = pool.begin().await?;
 
     sqlx::query(
-        "delete from message_attachment
-          where message_id in (
-                select id from message
-                 where completed_at is not null
-                   and completed_at < now() - make_interval(days => $1)
-                   and body_purged_at is null)",
+        "create temporary table purging on commit drop as
+         select m.id from message m join tenant t on t.id = m.tenant_id
+          where m.completed_at is not null
+            and m.completed_at < now() - make_interval(days => t.retention_days)
+            and m.redacted_at is null",
     )
-    .bind(days as i32)
     .execute(&mut *tx)
     .await
-    .context("purging attachments")?;
+    .context("selecting messages to purge")?;
 
-    let result = sqlx::query(
-        "update message
-            set body_text = null, body_html = null, body_purged_at = now()
-          where completed_at is not null
-            and completed_at < now() - make_interval(days => $1)
-            and body_purged_at is null",
+    sqlx::query("delete from message_attachment where message_id in (select id from purging)")
+        .execute(&mut *tx)
+        .await
+        .context("purging attachments")?;
+
+    sqlx::query(
+        "update delivery_attempt set detail = postbud_redact(detail)
+          where message_id in (select id from purging)",
     )
-    .bind(days as i32)
     .execute(&mut *tx)
     .await
-    .context("purging bodies")?;
+    .context("redacting delivery attempts")?;
+
+    let messages = sqlx::query(
+        "update message
+            set body_text = null, body_html = null, subject = '', from_name = null,
+                rcpt_to = postbud_redact(rcpt_to),
+                reply_to = postbud_redact(reply_to),
+                last_error = postbud_redact(last_error),
+                relay_state_detail = postbud_redact(relay_state_detail),
+                body_purged_at = coalesce(body_purged_at, now()),
+                redacted_at = now()
+          where id in (select id from purging)",
+    )
+    .execute(&mut *tx)
+    .await
+    .context("redacting messages")?
+    .rows_affected();
+
+    // Bounces go by their own clock: one can arrive after its message was
+    // redacted. The raw DSN quotes the original headers, so it goes whole.
+    let bounces = sqlx::query(
+        "update bounce_report b
+            set raw = '', final_rcpt = postbud_redact(b.final_rcpt),
+                diagnostic = postbud_redact(b.diagnostic)
+           from bounce_report o
+           left join message m on m.id = o.message_id
+           left join tenant t on t.id = m.tenant_id
+          where b.id = o.id and o.raw <> ''
+            and o.received_at
+                < now() - make_interval(days => coalesce(t.retention_days, $1))",
+    )
+    .bind(orphan_days as i32)
+    .execute(&mut *tx)
+    .await
+    .context("redacting bounce reports")?
+    .rows_affected();
 
     tx.commit().await?;
-    Ok(result.rows_affected())
+    Ok(Purged { messages, bounces })
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {

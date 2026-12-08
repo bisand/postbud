@@ -121,7 +121,8 @@
         A blocked address is still recorded when a tenant tries to mail it —
         status <code>suppressed</code> — so "we deliberately did not send
         this" stays visible. Bounce-driven blocks are created automatically;
-        this form is for manual ones.
+        this form is for manual ones. The list keeps a keyed hash of each
+        address, not the address, so entries show as <code>***@domain</code>.
       </p>
       <form class="flex flex-wrap gap-2 items-end" onsubmit={block}>
         <label class="form-control">
@@ -159,8 +160,8 @@
         }}
       >
         <label class="form-control">
-          <span class="label-text text-xs mb-1">Address contains</span>
-          <input class="input input-bordered input-sm" bind:value={filter} />
+          <span class="label-text text-xs mb-1">Address</span>
+          <input class="input input-bordered input-sm" bind:value={filter} placeholder="full address, or domain" title="Addresses are stored as keyed hashes: a full address matches exactly, anything else matches the domain" />
         </label>
         <label class="label cursor-pointer gap-2">
           <input type="checkbox" class="checkbox checkbox-sm" bind:checked={includeRemoved} />

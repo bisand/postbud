@@ -68,6 +68,70 @@ pub fn bounce_sender(mail_from: &str, mailbox: &str) -> Option<String> {
     Some(format!("{mailbox}@{}", domain(mail_from)?))
 }
 
+/// The key the suppression list hashes addresses under.
+///
+/// HMAC-SHA256 rather than a plain digest: an e-mail address is guessable,
+/// so an unkeyed hash in a database backup is a dictionary attack away
+/// from the address. The key lives in the environment (`ADDRESS_HASH_KEY`,
+/// out of band like every other secret), never in Postgres. Losing it
+/// loses the list: every hash would have to be thrown away.
+#[derive(Clone)]
+pub struct AddressKey(Vec<u8>);
+
+impl AddressKey {
+    /// At least 32 bytes; `openssl rand -hex 32` makes one.
+    pub fn new(key: &[u8]) -> Result<Self, &'static str> {
+        if key.len() < 32 {
+            return Err("ADDRESS_HASH_KEY must be at least 32 bytes");
+        }
+        Ok(Self(key.to_vec()))
+    }
+
+    pub fn from_env() -> Result<Self, String> {
+        let key = std::env::var("ADDRESS_HASH_KEY").map_err(|_| {
+            "ADDRESS_HASH_KEY is required (the suppression list stores addresses as keyed \
+             hashes); generate one with `openssl rand -hex 32`"
+                .to_string()
+        })?;
+        Self::new(key.trim().as_bytes()).map_err(str::to_string)
+    }
+
+    /// The address's fingerprint. Case-insensitive throughout, as the
+    /// plain-text lookup it replaces was: practically every provider
+    /// treats the local part that way, and a suppression that misses on
+    /// case is a send to a dead mailbox.
+    pub fn hash(&self, address: &str) -> [u8; 32] {
+        hmac_sha256(&self.0, address.trim().to_lowercase().as_bytes())
+    }
+}
+
+impl std::fmt::Debug for AddressKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AddressKey(..)")
+    }
+}
+
+/// RFC 2104, over the sha2 the workspace already carries.
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut block = [0u8; 64];
+    if key.len() > 64 {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let pad = |byte: u8| block.map(|b| b ^ byte);
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(msg)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddressError {
     Empty,
@@ -170,5 +234,44 @@ mod bounce_tests {
     fn a_sender_without_a_domain_yields_nothing() {
         assert_eq!(bounce_sender("not-an-address", "bounces"), None);
         assert_eq!(bounce_sender("", "bounces"), None);
+    }
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+
+    /// RFC 4231 test case 2 and 6 (short key, key longer than a block).
+    #[test]
+    fn hmac_matches_the_rfc_vectors() {
+        assert_eq!(
+            hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert_eq!(
+            hex(&hmac_sha256(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    #[test]
+    fn the_hash_ignores_case_and_surrounding_space_and_depends_on_the_key() {
+        let key = AddressKey::new(&[7; 32]).unwrap();
+        assert_eq!(key.hash("Ola@Example.no"), key.hash(" ola@example.NO "));
+        assert_ne!(key.hash("ola@example.no"), key.hash("kari@example.no"));
+        let other = AddressKey::new(&[8; 32]).unwrap();
+        assert_ne!(key.hash("ola@example.no"), other.hash("ola@example.no"));
+    }
+
+    #[test]
+    fn a_short_key_is_refused() {
+        assert!(AddressKey::new(b"too short").is_err());
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 }

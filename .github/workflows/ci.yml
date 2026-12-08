@@ -45,6 +45,8 @@ jobs:
       - name: migrations apply
         env:
           DATABASE_URL: postgres://postbud:postbud@localhost:5432/postbud
+          # Not a secret: CI's throwaway database holds nothing to protect.
+          ADDRESS_HASH_KEY: ci-only-address-hash-key-not-a-secret-000
         run: cargo run -p postbud-cli -- migrate
 
   # ui/admin/dist is checked in and embedded into the binary; this job

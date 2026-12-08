@@ -96,6 +96,14 @@ digest), bound to an explicit list of sending domains. Submit with
 `POST /v1/messages`, poll `GET /v1/messages/{id}`, manage the
 suppression list under `/v1/suppressions`.
 
+**Personal data is erased on the tenant's schedule.** Each tenant has a
+retention (default 30 days, `postbud tenant retention <name> <days>`).
+After it, a finished message keeps only its delivery record -- status,
+timestamps, codes, `***@domain` -- and loses body, subject and every
+address. The suppression list stores keyed hashes (`ADDRESS_HASH_KEY`),
+never addresses, so its entries read `***@domain`; look one up with
+`?address=`. See docs/architecture.md §8.
+
 **One rail, not two.** If postbud ends up running *beside* an
 application's own mail path rather than in front of it, there are two
 suppression lists, they disagree, and one system keeps mailing addresses

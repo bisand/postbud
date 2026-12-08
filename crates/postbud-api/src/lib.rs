@@ -41,6 +41,8 @@ pub struct AppState {
     /// (`DNS_SPF_DEFAULT`, e.g. `v=spf1 ip4:203.0.113.5 -all`). Unset =
     /// every domain registration must state its SPF explicitly.
     pub spf_default: Option<String>,
+    /// Key the suppression list hashes addresses under (`ADDRESS_HASH_KEY`).
+    pub address_key: postbud_core::address::AddressKey,
 }
 
 /// The version this binary identifies as. Baked in at image build from

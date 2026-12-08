@@ -517,6 +517,7 @@ pub struct SuppressionRow {
 /// time), so page N+10 costs the same as page 1.
 pub async fn suppressions(
     pool: &PgPool,
+    key: &postbud_core::address::AddressKey,
     address: Option<&str>,
     include_removed: bool,
     before_id: Option<i64>,
@@ -526,7 +527,8 @@ pub async fn suppressions(
         "select s.id, t.name as tenant, s.address, s.reason, s.source,
                 s.detail, s.created_at, s.removed_at, s.removed_by
            from suppression s left join tenant t on t.id = s.tenant_id
-          where ($1::text is null or s.address ilike '%' || $1 || '%')
+          where ($1::text is null or s.address ilike '%' || $1 || '%'
+                 or s.address_hash = $5)
             and ($2 or s.removed_at is null)
             and ($3::bigint is null or s.id < $3)
           order by s.id desc
@@ -536,6 +538,7 @@ pub async fn suppressions(
     .bind(include_removed)
     .bind(before_id)
     .bind(limit.clamp(1, 201))
+    .bind(address.map(|a| key.hash(a).to_vec()))
     .fetch_all(pool)
     .await
     .context("listing suppressions")?;

@@ -67,7 +67,7 @@ pub async fn ingest(
         return Err(ApiError::BadRequest("empty bounce body".into()));
     }
 
-    let result = bounce::ingest(&state.pool, &body).await?;
+    let result = bounce::ingest(&state.pool, &state.address_key, &body).await?;
 
     Ok(Json(IngestResponse {
         reports: result.reports,

@@ -237,13 +237,43 @@ If the relay is down, postbud keeps accepting and queueing, and the
 `relayhost` escape hatch can point elsewhere while it is drained. If the
 cluster is down, the applications are down too, so there is nothing to send.
 
-## 8. Message bodies are personal data
+## 8. Personal data has the tenant's retention
 
-Invoices carry names, addresses and amounts. The **delivery record** is
-operational history and is kept; the **content** has no reason to outlive
-the delivery it existed for. `postbud purge` blanks bodies and attachments
-of finished messages after `BODY_RETENTION_DAYS` (default 30), leaving the
-delivery attempts, the queue id and the bounce reports intact.
+Invoices carry names, addresses and amounts, and a recipient's address is
+personal data in itself. postbud processes it on behalf of its tenants
+(GDPR Art. 28), so how long it is kept is the tenant's decision, made per
+tenant: `retention_days` (default 30), set with `postbud tenant add
+--retention-days` or `postbud tenant retention <name> <days>`, shown in the
+admin's tenant list. A tenant can then tell its users exactly that:
+"addresses are erased from the mail log after N days".
+
+Once a finished message is older than its tenant's retention, `postbud
+purge` (a daily CronJob):
+
+- deletes attachments and blanks body, subject and sender display name;
+- turns every address into `***@domain`: `rcpt_to`, `reply_to`, and any
+  address quoted in `last_error`, relay state or delivery-attempt detail;
+- empties the raw DSN of its bounce reports and redacts their
+  `final_rcpt` and diagnostic. Bounces run on their own clock, since one
+  can arrive after its message was redacted; a bounce matching no
+  message has no tenant and is kept `BODY_RETENTION_DAYS`.
+
+What stays is the **delivery record**: status, timestamps, tenant, queue
+id, SMTP codes, the receiving domain. It answers "how much did we send and
+how did it go" and identifies nobody. This is the one place the
+insert-only evidence tables are rewritten -- storage limitation outranks
+that discipline.
+
+**The suppression list holds no addresses.** It must outlive any
+retention (a dead mailbox stays dead), so it keeps an HMAC-SHA256 of the
+lowercased address under `ADDRESS_HASH_KEY` plus `***@domain` for display.
+A send is checked by hashing the candidate; the API's and admin's
+`?address=` filters hash too (the admin also matches on domain). The key
+lives in the environment, out of band like every other secret and never
+in Postgres, so a database backup alone cannot be dictionary-attacked back
+into addresses. Losing the key empties the list in effect. `migrate`
+hashes rows written before this existed, and a row not yet hashed still
+matches on its plain address, so nothing slips through mid-rollout.
 
 ## 9. Deliberately not built
 

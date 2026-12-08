@@ -25,12 +25,17 @@ async fn tenant(pool: &sqlx::PgPool) -> Uuid {
         pool,
         &format!("queue-test-{}", Uuid::new_v4()),
         &["queue.test".into()],
+        30,
         Some("created by queue_db.rs"),
         "queue_db.rs",
     )
     .await
     .expect("creating tenant");
     tenant.id
+}
+
+fn key() -> postbud_core::address::AddressKey {
+    postbud_core::address::AddressKey::new(&[1; 32]).unwrap()
 }
 
 fn draft(tenant_id: Uuid, rcpt: &str) -> NewMessage {
@@ -104,8 +109,11 @@ async fn a_claim_carries_the_senders_dkim_key(pool: &sqlx::PgPool, tenant_id: Uu
 
     let mut signed = draft(tenant_id, "dkim@example.net");
     signed.mail_from = format!("Sender@{}", domain.to_uppercase());
-    let signed = message::accept(pool, &signed).await.expect("accepting").id;
-    let unsigned = message::accept(pool, &draft(tenant_id, "dkim@example.net"))
+    let signed = message::accept(pool, &key(), &signed)
+        .await
+        .expect("accepting")
+        .id;
+    let unsigned = message::accept(pool, &key(), &draft(tenant_id, "dkim@example.net"))
         .await
         .expect("accepting")
         .id;
@@ -144,7 +152,9 @@ async fn notifications_are_only_for_queued_messages(pool: &sqlx::PgPool, tenant_
 
     // The ordinary case: something queued, so somebody should wake up.
     let queued = draft(tenant_id, "recipient@example.net");
-    message::accept(&pool, &queued).await.expect("accepting");
+    message::accept(&pool, &key(), &queued)
+        .await
+        .expect("accepting");
     tokio::time::timeout(Duration::from_secs(5), listener.recv())
         .await
         .expect("a queued message must notify the workers")
@@ -152,13 +162,16 @@ async fn notifications_are_only_for_queued_messages(pool: &sqlx::PgPool, tenant_
 
     // The same business event again. It queues nothing, so it must wake
     // nobody -- the caller still gets its original id back.
-    let again = message::accept(&pool, &queued).await.expect("re-accepting");
+    let again = message::accept(&pool, &key(), &queued)
+        .await
+        .expect("re-accepting");
     assert!(again.deduplicated, "the second accept must deduplicate");
 
     // A suppressed recipient is recorded and finished on the spot; there
     // is no delivery for a worker to attempt.
     postbud_db::suppression::add(
         &pool,
+        &key(),
         None,
         "dead@example.net",
         "hard_bounce",
@@ -167,7 +180,7 @@ async fn notifications_are_only_for_queued_messages(pool: &sqlx::PgPool, tenant_
     )
     .await
     .expect("suppressing");
-    let suppressed = message::accept(&pool, &draft(tenant_id, "dead@example.net"))
+    let suppressed = message::accept(&pool, &key(), &draft(tenant_id, "dead@example.net"))
         .await
         .expect("accepting a suppressed recipient");
     assert_eq!(suppressed.status, "suppressed");
@@ -217,9 +230,18 @@ async fn a_claimed_batch_keeps_each_message_with_its_own_attachments(
     let third = draft(tenant_id, "third@example.net");
 
     let ids = [
-        message::accept(pool, &first).await.expect("accepting").id,
-        message::accept(pool, &second).await.expect("accepting").id,
-        message::accept(pool, &third).await.expect("accepting").id,
+        message::accept(pool, &key(), &first)
+            .await
+            .expect("accepting")
+            .id,
+        message::accept(pool, &key(), &second)
+            .await
+            .expect("accepting")
+            .id,
+        message::accept(pool, &key(), &third)
+            .await
+            .expect("accepting")
+            .id,
     ];
 
     let claimed = claim_until_found(pool, &ids).await;

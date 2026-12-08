@@ -27,7 +27,11 @@ pub struct Ingested {
 }
 
 /// Ingest one raw DSN.
-pub async fn ingest(pool: &PgPool, raw: &str) -> anyhow::Result<Ingested> {
+pub async fn ingest(
+    pool: &PgPool,
+    key: &postbud_core::address::AddressKey,
+    raw: &str,
+) -> anyhow::Result<Ingested> {
     let reports = dsn::parse(raw);
 
     if reports.is_empty() {
@@ -88,6 +92,7 @@ pub async fn ingest(pool: &PgPool, raw: &str) -> anyhow::Result<Ingested> {
             // Global (null tenant): the mailbox is gone for everyone.
             crate::suppression::add(
                 pool,
+                key,
                 None,
                 address,
                 "hard_bounce",
