@@ -95,7 +95,10 @@ reputation checklist in [docs/dns.md](docs/dns.md).
   in its BACKUPS. The API never returns it, `DkimKey`'s Debug omits it,
   and a key that will not load is a TRANSIENT failure, never an unsigned
   send. Domains registered with a pasted public key have no private key
-  here and are still signed by opendkim from the `postbud-dkim` Secret.
+  here and are signed by opendkim from the `postbud-dkim` Secret until
+  `postbud domain import-key --domain D < key.pem` hands theirs over --
+  refused unless its public half is exactly the registered one, and never
+  replacing a key already held.
 - **No secrets in this repo.** The relay-held DKIM keys (domains from
   before 0012) are a Kubernetes Secret, mounted into the opendkim
   container -- NOT a file on a host any more, and never in git. That was
