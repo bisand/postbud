@@ -256,26 +256,33 @@ fn queue_id_from(response: &str) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+/// Reply-To is listed even when absent: a header named in h= but missing
+/// cannot be added later without breaking the signature.
+///
+/// NOT Content-Type: lettre writes a multipart's Content-Type as part of
+/// the body, so the signer cannot see it and hashes it as absent -- while
+/// every receiver hashes the real one. Listing it made every signature
+/// fail, which went unnoticed in production only because opendkim's
+/// signature still passed beside it.
+const SIGNED_HEADERS: [&str; 7] = [
+    "From",
+    "To",
+    "Subject",
+    "Date",
+    "Message-ID",
+    "Reply-To",
+    "MIME-Version",
+];
+
 /// Sign with relaxed/relaxed: Postfix may refold headers and trailing
 /// whitespace on the way out, and simple canonicalization breaks on that.
 fn sign(message: &mut Message, key: &DkimKey) -> anyhow::Result<()> {
     let signing_key = DkimSigningKey::new(&key.private_key, DkimSigningAlgorithm::Rsa)
         .map_err(|e| anyhow!("{e}"))?;
-    // Reply-To is listed even when absent: a header named in h= but
-    // missing cannot be added later without breaking the signature.
-    let headers = [
-        "From",
-        "To",
-        "Subject",
-        "Date",
-        "Message-ID",
-        "Reply-To",
-        "MIME-Version",
-        "Content-Type",
-    ]
-    .into_iter()
-    .map(HeaderName::new_from_ascii_str)
-    .collect();
+    let headers = SIGNED_HEADERS
+        .into_iter()
+        .map(HeaderName::new_from_ascii_str)
+        .collect();
     let config = DkimConfig::new(
         key.selector.clone(),
         key.domain.clone(),
@@ -442,6 +449,24 @@ mod tests {
             "message-id",
         ] {
             assert!(sig.contains(tag), "missing {tag} in {sig}");
+        }
+    }
+
+    /// A header the signer cannot see is hashed as absent while receivers
+    /// hash the real one, so every signature fails. That is how
+    /// Content-Type broke signing in production: lettre keeps a
+    /// multipart's Content-Type in the body.
+    #[test]
+    fn every_signed_header_is_visible_to_the_signer() {
+        let mut c = claimed(uuid::Uuid::new_v4());
+        c.reply_to = Some("reply@sender.example".into());
+        c.body_html = Some("<p>Attached.</p>".into());
+        let message = build(&c).unwrap();
+        for name in SIGNED_HEADERS {
+            assert!(
+                message.headers().get_raw(name).is_some(),
+                "{name} is signed but the signer cannot see it"
+            );
         }
     }
 
