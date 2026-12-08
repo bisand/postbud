@@ -57,11 +57,16 @@ pub async fn reconcile(
         let updated = sqlx::query(
             "update message
                 set relay_state = $2,
-                    relay_state_detail = $3,
+                    relay_state_detail = d.detail,
                     relay_state_at = now()
+               -- A message already redacted stays redacted: the relay's
+               -- reason can quote the recipient.
+               from (select case when redacted_at is null then $3::text
+                                 else postbud_redact($3) end as detail
+                       from message where relay_queue_id = $1 limit 1) d
               where relay_queue_id = $1
                 and (relay_state is distinct from $2
-                     or relay_state_detail is distinct from $3)",
+                     or relay_state_detail is distinct from d.detail)",
         )
         .bind(&entry.queue_id)
         .bind(state)

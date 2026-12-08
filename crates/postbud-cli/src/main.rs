@@ -58,9 +58,11 @@ enum Command {
     /// checking that a mailbox is reachable should not mean starting a
     /// delivery worker and waiting an hour to find out.
     DmarcFetch,
-    /// Blank message bodies that have outlived their delivery.
+    /// Erase the personal data of finished messages older than their
+    /// tenant's retention, and hash any suppression still in plain text.
     Purge {
-        /// Override BODY_RETENTION_DAYS.
+        /// Retention for bounce reports that match no message, and so no
+        /// tenant. Overrides BODY_RETENTION_DAYS.
         #[arg(long)]
         days: Option<i64>,
     },
@@ -77,8 +79,19 @@ enum TenantCommand {
         /// are not implied; list each one.
         #[arg(long = "domain", required = true)]
         domains: Vec<String>,
+        /// Days a finished message's personal data (body, subject,
+        /// addresses) is kept before the purge erases it.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i32).range(1..))]
+        retention_days: i32,
         #[arg(long)]
         note: Option<String>,
+    },
+    /// Change how long a tenant's personal data is kept.
+    Retention {
+        /// Tenant name.
+        name: String,
+        #[arg(value_parser = clap::value_parser!(i32).range(1..))]
+        days: i32,
     },
     /// List tenants.
     List,
@@ -91,12 +104,18 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Command::Migrate => {
+            // Read before anything is applied: 0013 needs the key to hash
+            // the suppressions it finds, and a half-migrated list is worse
+            // than an unmigrated one.
+            let key = address_key()?;
             let pool = pool().await?;
             postbud_db::migrate(&pool).await?;
-            println!("migrations applied");
+            let hashed = postbud_db::suppression::hash_plain(&pool, &key).await?;
+            println!("migrations applied, {hashed} suppression(s) hashed");
         }
 
         Command::Serve => {
+            let address_key = address_key()?;
             let pool = pool().await?;
             let bind = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
             let router = postbud_api::router(postbud_api::AppState {
@@ -105,6 +124,7 @@ async fn main() -> Result<()> {
                 admin_token: std::env::var("ADMIN_TOKEN").ok(),
                 admin_oidc: postbud_api::oidc::OidcAdmin::from_env()?,
                 spf_default: std::env::var("DNS_SPF_DEFAULT").ok(),
+                address_key,
             });
             let listener = tokio::net::TcpListener::bind(&bind)
                 .await
@@ -124,13 +144,22 @@ async fn main() -> Result<()> {
         Command::Tenant(TenantCommand::Add {
             name,
             domains,
+            retention_days,
             note,
         }) => {
             let pool = pool().await?;
-            let (tenant, key) =
-                postbud_db::tenant::create(&pool, &name, &domains, note.as_deref(), "cli").await?;
+            let (tenant, key) = postbud_db::tenant::create(
+                &pool,
+                &name,
+                &domains,
+                retention_days,
+                note.as_deref(),
+                "cli",
+            )
+            .await?;
             println!("tenant {} created ({})", tenant.name, tenant.id);
             println!("domains: {}", tenant.from_domains.join(", "));
+            println!("retention: {} days", tenant.retention_days);
             println!();
             println!("API key (shown once, store it now):");
             println!("  {key}");
@@ -141,23 +170,33 @@ async fn main() -> Result<()> {
             for tenant in postbud_db::tenant::list(&pool).await? {
                 let state = if tenant.active { "active" } else { "inactive" };
                 println!(
-                    "{}  {:<20} {:<8} {}",
+                    "{}  {:<20} {:<8} {:>4}d  {}",
                     tenant.id,
                     tenant.name,
                     state,
+                    tenant.retention_days,
                     tenant.from_domains.join(", ")
                 );
             }
         }
 
+        Command::Tenant(TenantCommand::Retention { name, days }) => {
+            let pool = pool().await?;
+            if !postbud_db::tenant::set_retention(&pool, &name, days).await? {
+                anyhow::bail!("no tenant named {name}");
+            }
+            println!("tenant {name}: personal data kept {days} days after delivery");
+        }
+
         Command::BounceIngest => {
             use std::io::Read as _;
+            let key = address_key()?;
             let pool = pool().await?;
             let mut raw = String::new();
             std::io::stdin()
                 .read_to_string(&mut raw)
                 .context("reading DSN from stdin")?;
-            let result = postbud_db::bounce::ingest(&pool, &raw).await?;
+            let result = postbud_db::bounce::ingest(&pool, &key, &raw).await?;
             // Printed rather than silent: this runs under Postfix, whose
             // log is where an operator will look for it.
             println!(
@@ -214,6 +253,7 @@ async fn main() -> Result<()> {
         }
 
         Command::Purge { days } => {
+            let key = address_key()?;
             let pool = pool().await?;
             let days = match days {
                 Some(days) => days,
@@ -222,8 +262,13 @@ async fn main() -> Result<()> {
                     .parse()
                     .context("BODY_RETENTION_DAYS must be a number")?,
             };
-            let purged = postbud_db::message::purge_bodies(&pool, days).await?;
-            println!("purged bodies of {purged} message(s) older than {days} days");
+            let purged = postbud_db::message::purge(&pool, days).await?;
+            let hashed = postbud_db::suppression::hash_plain(&pool, &key).await?;
+            println!(
+                "purged {} message(s) and {} bounce report(s) past retention, \
+                 {hashed} suppression(s) hashed",
+                purged.messages, purged.bounces
+            );
         }
     }
 
@@ -322,6 +367,10 @@ fn collect_report_files(paths: &[std::path::PathBuf]) -> Vec<std::path::PathBuf>
         }
     }
     out
+}
+
+fn address_key() -> Result<postbud_core::address::AddressKey> {
+    postbud_core::address::AddressKey::from_env().map_err(anyhow::Error::msg)
 }
 
 async fn pool() -> Result<sqlx::PgPool> {

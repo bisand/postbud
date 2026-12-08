@@ -24,6 +24,7 @@ fn app(admin_token: Option<&str>) -> axum::Router {
         admin_token: admin_token.map(String::from),
         admin_oidc: None,
         spf_default: None,
+        address_key: postbud_core::address::AddressKey::new(&[0; 32]).unwrap(),
     })
 }
 

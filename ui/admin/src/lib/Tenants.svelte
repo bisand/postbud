@@ -28,6 +28,7 @@
     }
   }
   let note = $state("");
+  let retentionDays = $state(30);
 
   // Per-row edit + two-step confirms.
   let editDomains = $state(null); // { id, value }
@@ -53,6 +54,7 @@
           name,
           from_domains: domains.split(",").map((d) => d.trim()).filter(Boolean),
           note: note || null,
+          retention_days: retentionDays,
         }),
       });
       mintedKey = created.api_key;
@@ -60,6 +62,7 @@
       name = "";
       domains = "";
       note = "";
+      retentionDays = 30;
       await load();
     } catch (e) {
       error = e.message;
@@ -150,6 +153,7 @@
                 <th>Name</th>
                 <th>Sending domains</th>
                 <th class="hidden sm:table-cell">7 d / total</th>
+                <th class="hidden sm:table-cell" title="Days a finished message's body, subject and addresses are kept before the purge erases them">Retention</th>
                 <th class="hidden md:table-cell">Since</th>
                 <th class="hidden sm:table-cell">State</th>
                 <th class="text-right">Actions</th>
@@ -205,6 +209,7 @@
                     {/if}
                   </td>
                   <td class="hidden sm:table-cell whitespace-nowrap">{t.messages_7d} / {t.messages_total}</td>
+                  <td class="hidden sm:table-cell whitespace-nowrap">{t.retention_days} d</td>
                   <td class="hidden md:table-cell whitespace-nowrap">{fmtTime(t.created_at)}</td>
                   <td class="hidden sm:table-cell">
                     <span class="badge badge-sm {t.active ? 'badge-success' : 'badge-neutral'}">
@@ -233,7 +238,7 @@
                   </td>
                 </tr>
               {:else}
-                <tr><td colspan="6" class="opacity-60">No tenants yet.</td></tr>
+                <tr><td colspan="7" class="opacity-60">No tenants yet.</td></tr>
               {/each}
             </tbody>
           </table>
@@ -261,6 +266,10 @@
         <label class="form-control">
           <span class="label-text text-xs mb-1">Note</span>
           <input class="input input-bordered input-sm" bind:value={note} />
+        </label>
+        <label class="form-control">
+          <span class="label-text text-xs mb-1">Retention (days)</span>
+          <input class="input input-bordered input-sm w-24" type="number" min="1" bind:value={retentionDays} required />
         </label>
         <button class="btn btn-sm btn-primary">Create</button>
       </form>

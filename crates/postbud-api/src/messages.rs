@@ -112,6 +112,7 @@ pub async fn submit(
 
     let accepted = message::accept(
         &state.pool,
+        &state.address_key,
         &NewMessage {
             tenant_id: tenant.id,
             idempotency_key: req

@@ -189,8 +189,8 @@ metadata:
   name: postbud-purge
   namespace: postbud
 spec:
-  # Message bodies are personal data; the delivery record is not. This
-  # blanks bodies whose delivery is long finished.
+  # Erases personal data (bodies, subjects, addresses) once a finished
+  # message is past its tenant's retention; the delivery record stays.
   schedule: "17 3 * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1

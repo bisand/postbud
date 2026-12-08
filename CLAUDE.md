@@ -105,8 +105,25 @@ reputation checklist in [docs/dns.md](docs/dns.md).
   fingerprints rather than values. API keys are stored as
   SHA-256 digests (a 32-byte random key needs no password hash) and shown
   exactly once.
-- **Message bodies are personal data** and are purged after
-  `BODY_RETENTION_DAYS`; the delivery record is kept forever.
+- **Personal data has a retention, and it is the TENANT's** (0013).
+  postbud is a processor (GDPR Art. 28): the tenant, as controller,
+  decides how long its recipients' data lives, and must be able to tell
+  them. `tenant.retention_days` (default 30, `postbud tenant retention`);
+  once a finished message is older, `purge` blanks body, subject, sender
+  name and attachments, deletes the raw DSN, and turns every address --
+  `rcpt_to`, `reply_to`, `final_rcpt`, and any quoted in SMTP/DSN text --
+  into `***@domain` (`postbud_redact`, SQL). What remains is the
+  delivery record (status, timestamps, tenant, queue id, codes), kept for
+  stats; it is the one place insert-only evidence is rewritten, because
+  storage limitation outranks that discipline. `BODY_RETENTION_DAYS` now
+  covers only bounce reports that match no message. The suppression list
+  stores NO address: an HMAC-SHA256 under `ADDRESS_HASH_KEY` (env, out
+  of band, never in Postgres -- a backup alone cannot be dictionary-
+  attacked) plus `***@domain` for display; a send is checked by hashing
+  the candidate, case-insensitively. Losing the key loses the list.
+  `migrate` hashes pre-0013 rows (and refuses to start without the key);
+  until then an unhashed row still matches on its plain address, so a
+  suppression never lapses mid-rollout.
 - **The API is the only way to send.** The relay's `mynetworks` is
   loopback + the pod/host network of the delivery worker and nothing
   wider, so nothing can relay around the suppression list and the

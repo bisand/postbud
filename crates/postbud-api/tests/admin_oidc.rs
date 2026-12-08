@@ -52,6 +52,7 @@ fn app(users: &[&str], admin_token: Option<&str>) -> axum::Router {
         admin_token: admin_token.map(String::from),
         admin_oidc: Some(oidc),
         spf_default: None,
+        address_key: postbud_core::address::AddressKey::new(&[0; 32]).unwrap(),
     })
 }
 
@@ -282,6 +283,7 @@ fn app_against(issuer: &str, admin_token: Option<&str>) -> axum::Router {
         admin_token: admin_token.map(String::from),
         admin_oidc: Some(oidc),
         spf_default: None,
+        address_key: postbud_core::address::AddressKey::new(&[0; 32]).unwrap(),
     })
 }
 

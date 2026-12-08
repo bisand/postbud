@@ -87,6 +87,7 @@ async fn a_viewer_reads_everything_and_changes_nothing() {
         admin_token: Some("bootstrap-token".into()),
         admin_oidc: Some(oidc),
         spf_default: None,
+        address_key: postbud_core::address::AddressKey::new(&[0; 32]).unwrap(),
     });
 
     // Unique identities per run: the shared dev database must not make
@@ -174,9 +175,14 @@ async fn a_viewer_reads_everything_and_changes_nothing() {
 
     // And the audit trail carries the admin's NAME, not "admin".
     let source: String = sqlx::query_scalar(
-        "select source from suppression where address = $1 and removed_at is null",
+        "select source from suppression where address_hash = $1 and removed_at is null",
     )
-    .bind(format!("blockme-{run}@example.com"))
+    .bind(
+        postbud_core::address::AddressKey::new(&[0; 32])
+            .unwrap()
+            .hash(&format!("blockme-{run}@example.com"))
+            .as_slice(),
+    )
     .fetch_one(&pool)
     .await
     .expect("reading the suppression row");

@@ -12,6 +12,9 @@ pub struct Tenant {
     pub name: String,
     pub from_domains: Vec<String>,
     pub active: bool,
+    /// Days a finished message's personal data is kept; see
+    /// `message::purge`. The tenant's call, as controller.
+    pub retention_days: i32,
 }
 
 /// Resolve a presented API key to a tenant.
@@ -22,7 +25,7 @@ pub struct Tenant {
 pub async fn by_api_key(pool: &PgPool, presented_key: &str) -> anyhow::Result<Option<Tenant>> {
     let hash = postbud_core::apikey::hash(presented_key);
     let row = sqlx::query(
-        "select id, name, from_domains, active
+        "select id, name, from_domains, active, retention_days
            from tenant
           where api_key_hash = $1 and active",
     )
@@ -36,6 +39,7 @@ pub async fn by_api_key(pool: &PgPool, presented_key: &str) -> anyhow::Result<Op
         name: r.get("name"),
         from_domains: r.get("from_domains"),
         active: r.get("active"),
+        retention_days: r.get("retention_days"),
     }))
 }
 
@@ -45,6 +49,7 @@ pub async fn create(
     pool: &PgPool,
     name: &str,
     from_domains: &[String],
+    retention_days: i32,
     note: Option<&str>,
     created_by: &str,
 ) -> anyhow::Result<(Tenant, String)> {
@@ -54,14 +59,15 @@ pub async fn create(
     let mut tx = pool.begin().await.context("creating tenant")?;
 
     let row = sqlx::query(
-        "insert into tenant (name, api_key_hash, from_domains, note)
-              values ($1, $2, $3, $4)
-           returning id, name, from_domains, active",
+        "insert into tenant (name, api_key_hash, from_domains, note, retention_days)
+              values ($1, $2, $3, $4, $5)
+           returning id, name, from_domains, active, retention_days",
     )
     .bind(name)
     .bind(hash.as_slice())
     .bind(from_domains)
     .bind(note)
+    .bind(retention_days)
     .fetch_one(&mut *tx)
     .await
     .context("creating tenant")?;
@@ -91,16 +97,19 @@ pub async fn create(
             name: row.get("name"),
             from_domains: row.get("from_domains"),
             active: row.get("active"),
+            retention_days: row.get("retention_days"),
         },
         key,
     ))
 }
 
 pub async fn list(pool: &PgPool) -> anyhow::Result<Vec<Tenant>> {
-    let rows = sqlx::query("select id, name, from_domains, active from tenant order by created_at")
-        .fetch_all(pool)
-        .await
-        .context("listing tenants")?;
+    let rows = sqlx::query(
+        "select id, name, from_domains, active, retention_days from tenant order by created_at",
+    )
+    .fetch_all(pool)
+    .await
+    .context("listing tenants")?;
 
     Ok(rows
         .into_iter()
@@ -109,8 +118,22 @@ pub async fn list(pool: &PgPool) -> anyhow::Result<Vec<Tenant>> {
             name: r.get("name"),
             from_domains: r.get("from_domains"),
             active: r.get("active"),
+            retention_days: r.get("retention_days"),
         })
         .collect())
+}
+
+/// Change how long the tenant's personal data is kept. Takes effect at
+/// the next purge, in both directions: shortening it erases what is now
+/// past it, lengthening it cannot bring back what was already erased.
+pub async fn set_retention(pool: &PgPool, name: &str, days: i32) -> anyhow::Result<bool> {
+    let result = sqlx::query("update tenant set retention_days = $2 where name = $1")
+        .bind(name)
+        .bind(days)
+        .execute(pool)
+        .await
+        .context("setting tenant retention")?;
+    Ok(result.rows_affected() > 0)
 }
 
 /// Replace the tenant's key. The old key stops working in the same
@@ -244,6 +267,7 @@ pub struct AdminTenant {
     pub active: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub note: Option<String>,
+    pub retention_days: i32,
     pub messages_7d: i64,
     pub messages_total: i64,
 }
@@ -251,6 +275,7 @@ pub struct AdminTenant {
 pub async fn admin_list(pool: &PgPool) -> anyhow::Result<Vec<AdminTenant>> {
     let rows = sqlx::query(
         "select t.id, t.name, t.from_domains, t.active, t.created_at, t.note,
+                t.retention_days,
                 count(m.id) filter (where m.created_at > now() - interval '7 days')
                     as messages_7d,
                 count(m.id) as messages_total
@@ -270,6 +295,7 @@ pub async fn admin_list(pool: &PgPool) -> anyhow::Result<Vec<AdminTenant>> {
             active: r.get("active"),
             created_at: r.get("created_at"),
             note: r.get("note"),
+            retention_days: r.get("retention_days"),
             messages_7d: r.get("messages_7d"),
             messages_total: r.get("messages_total"),
         })
