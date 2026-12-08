@@ -21,8 +21,8 @@ reputation checklist in [docs/dns.md](docs/dns.md).
   rather than running beside it. Two rails means two suppression lists
   that disagree, and one system mailing addresses the other knows are
   dead.
-- **The relay runs in the cluster**, not on the host: Postfix and the
-  queue reporter are two containers in one pod
+- **The relay runs in the cluster**, not on the host: Postfix, the
+  queue reporter and the map server are containers in one pod
   (deploy/relay.yaml), with `hostNetwork` so inbound port 25 sees the
   real client address and outbound still leaves as the node's IP. Its
   config is NOT in this repo -- main.cf names hosts and domains -- so the
@@ -46,6 +46,21 @@ reputation checklist in [docs/dns.md](docs/dns.md).
   `message`, not a history table: "still deferred" repeated every 5s is one fact, and
   the history worth keeping is already in `delivery_attempt` and
   `bounce_report`.
+- **The relay's recipient tables come from the registry**, not from
+  files: `postbud relay-maps`, a third container in the relay pod, serves
+  `virtual_mailbox_domains`, `bounces@` and the abuse@/postmaster@/
+  no-reply@ aliases over `socketmap` on 127.0.0.1:10027, from a cached
+  `GET /v1/relay/domains` (bounce token). Registering a domain is the
+  whole job; the subPath-mounted files saw no ConfigMap update and every
+  domain cost a restart. Not `pgsql:` (the relay holds no DB
+  credentials) and not socketmap on the API (unauthenticated protocol on
+  an all-interfaces NodePort). A failed refresh keeps the last list;
+  before the first one every answer is TEMP, never NOTFOUND, which would
+  be a 5xx and a lost bounce. Postfix consults these maps for OUTBOUND
+  mail too, so a dead map server defers handoffs -- the worker retries.
+  The alias target is `RELAY_OPERATOR_MAILBOX`, from the out-of-band
+  ConfigMap. Installation extras stay in the static `virtual` files,
+  listed first.
 - **One identifier survives all three hops**: caller's idempotency key →
   Postfix queue id (parsed from `250 Ok: queued as …`, stored on the
   message) → the same id in the bounce's `X-Postfix-Queue-ID`. That header
