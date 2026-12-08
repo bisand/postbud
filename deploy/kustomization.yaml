@@ -38,10 +38,13 @@ resources:
 images:
   - name: postbud
     newName: ghcr.io/bisand/postbud
-    newTag: v0.19.1
+    newTag: v0.20.0
   - name: postbud-queue-report
     newName: ghcr.io/bisand/postbud-queue-report
-    newTag: v0.11.2
+    # v0.20.0: the first release with `relay-maps`. Cut that release
+    # right after merging; until it exists both sidecars sit in
+    # ImagePullBackOff while Postfix runs on.
+    newTag: v0.20.0
   - name: postbud-postfix
     newName: ghcr.io/bisand/postbud-postfix
     newTag: v0.11.0

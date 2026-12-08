@@ -12,6 +12,7 @@
 pub mod dmarc;
 pub mod dnscheck;
 pub mod queuereport;
+pub mod relaymaps;
 pub mod worker;
 
 use anyhow::{Context, anyhow};

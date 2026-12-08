@@ -81,7 +81,20 @@ smtpd_tls_key_file = /etc/letsencrypt/live/mail.example.com/privkey.pem
 # addresses; see virtual.sample. Everything else is rejected at RCPT time,
 # before any content is accepted -- which is why this host needs no
 # antivirus and no spam filter, and fits in 2 GB with room to spare.
-virtual_alias_maps = hash:/etc/postfix/virtual
+#
+# The per-domain part is NOT in these files: `postbud relay-maps` answers
+# it from the sending-domain registry over socketmap (docs/architecture.md
+# §7), so registering a domain needs no edit here. The static tables come
+# first and hold only what registration does not imply. Every domain in
+# the static tables must also be named in virtual_mailbox_domains.
+virtual_mailbox_domains = socketmap:inet:127.0.0.1:10027:domains
+virtual_mailbox_maps =
+    hash:/etc/postfix/virtual_recipients,
+    socketmap:inet:127.0.0.1:10027:mailboxes
+virtual_alias_maps =
+    hash:/etc/postfix/virtual,
+    socketmap:inet:127.0.0.1:10027:aliases
+virtual_transport = postbud-bounce
 
 # Postfix's own bounces come back to this address, and the pipe transport in
 # master.cf hands them to postbud.

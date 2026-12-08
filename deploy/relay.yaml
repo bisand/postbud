@@ -134,7 +134,11 @@ spec:
             - { name: tls, mountPath: /etc/postfix/tls, readOnly: true }
             - { name: bounce-token, mountPath: /etc/postbud, readOnly: true }
             # subPath per file: mounting the whole directory would hide
-            # the rest of /etc/postfix that the package provides.
+            # the rest of /etc/postfix that the package provides. subPath
+            # mounts never see a ConfigMap update, which is why nothing
+            # that changes per domain lives in these files any more:
+            # `virtual` and `virtual_recipients` hold only installation
+            # extras, and the registry is served by relay-maps below.
             - { name: postfix-config, mountPath: /etc/postfix/main.cf, subPath: main.cf }
             - { name: postfix-config, mountPath: /etc/postfix/master.cf, subPath: master.cf }
             - { name: postfix-config, mountPath: /etc/postfix/virtual, subPath: virtual }
@@ -181,6 +185,49 @@ spec:
             # container writes as.
             runAsUser: 100
             runAsGroup: 102
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+        # Postfix's recipient tables, answered from the sending-domain
+        # registry: registering a domain reaches the relay with no
+        # ConfigMap edit and no restart. main.cf points
+        # virtual_mailbox_domains, virtual_mailbox_maps and
+        # virtual_alias_maps at socketmap:inet:127.0.0.1:10027 -- see
+        # docs/architecture.md and crates/postbud-relay/src/relaymaps.rs.
+        #
+        # Its own container rather than a task inside queue-report: the
+        # two fail differently. A dead reporter is a stale queue view; a
+        # dead map server defers every lookup, outbound mail included.
+        - name: relay-maps
+          image: postbud-queue-report
+          args: ["relay-maps"]
+          env:
+            - name: POSTBUD_URL
+              value: http://127.0.0.1:30080
+            # Loopback only, hostNetwork or not: a socketmap has no
+            # authentication.
+            - name: RELAY_MAPS_LISTEN
+              value: 127.0.0.1:10027
+            - name: BOUNCE_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: postbud-secrets
+                  key: BOUNCE_INGEST_TOKEN
+            # Where abuse@/postmaster@/no-reply@ on every registered
+            # domain are forwarded. An address, so out of band with the
+            # rest of the relay's config.
+            - name: RELAY_OPERATOR_MAILBOX
+              valueFrom:
+                configMapKeyRef:
+                  name: postbud-postfix-config
+                  key: operator_mailbox
+          resources:
+            requests: { memory: 16Mi, cpu: 5m }
+            limits: { memory: 64Mi }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:

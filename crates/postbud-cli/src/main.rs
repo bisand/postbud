@@ -41,6 +41,13 @@ enum Command {
     /// scaled for throughput, while exactly one reporter per relay
     /// should be reading one queue.
     QueueReport,
+    /// Serve Postfix's recipient tables from the sending-domain registry.
+    ///
+    /// A `socketmap` server on the relay's loopback, so registering a
+    /// domain takes effect on the relay with no ConfigMap edit and no
+    /// restart. Runs beside Postfix like `queue-report`; see
+    /// docs/architecture.md.
+    RelayMaps,
     /// Import DMARC aggregate reports from files or directories.
     ///
     /// Reads .xml, .xml.gz, .gz and .zip, recursing into directories, and
@@ -213,6 +220,12 @@ async fn main() -> Result<()> {
                 config.interval.as_secs()
             );
             postbud_relay::queuereport::run(config).await?;
+        }
+
+        Command::RelayMaps => {
+            let config = postbud_relay::relaymaps::Config::from_env()?;
+            println!("postbud relay-maps listening on {}", config.listen);
+            postbud_relay::relaymaps::run(config).await?;
         }
 
         Command::DmarcImport { paths } => {

@@ -177,7 +177,7 @@ wrong when it is the address that is dead.
 | | Runs on | Holds |
 | --- | --- | --- |
 | postbud + Postgres | wherever the apps run | queue, suppression list, delivery history, message bodies |
-| Postfix + queue reporter | two containers in one pod on the relay node, `hostNetwork` for port 25 | the IP reputation |
+| Postfix + queue reporter + map server | three containers in one pod on the relay node, `hostNetwork` for port 25 | the IP reputation |
 
 The relay holds no application credentials. DKIM signing has moved into
 postbud: registering a sending domain generates its keypair, the private
@@ -189,6 +189,39 @@ accepted: whoever holds the database already holds the queue and every
 message body. The relay used to run opendkim as a milter with keys from a
 mounted Secret; those keys were imported into postbud and opendkim
 removed, so the relay now holds no key at all.
+
+**The relay's recipient tables follow the registry.** Which domains the
+relay receives for, that `bounces@` is a mailbox on each, and that
+`abuse@`/`postmaster@`/`no-reply@` forward to the operator are the same on
+every registered domain, so they are not files: `postbud relay-maps`, a
+third container in the relay pod, answers them over Postfix's
+`socketmap` protocol on `127.0.0.1:10027`, from a copy of
+`GET /v1/relay/domains` refreshed every 30 seconds. Registering a domain
+is then the whole job; the ConfigMap's files were mounted with `subPath`,
+saw no update, and every new domain cost a relay restart.
+
+Considered and not taken: `pgsql:` maps would put database credentials on
+the relay, which holds none, and a second reader of the schema; postbud
+speaking socketmap itself would mean an unauthenticated protocol on the
+API's NodePort, which listens on every interface. The sidecar holds the
+bounce token it already had and binds loopback.
+
+It fails toward retrying. A failed refresh keeps the last good list.
+Before the first successful one every lookup answers TEMP, which Postfix
+turns into a 4xx -- never NOTFOUND, which would be a 5xx and a lost
+bounce. Postfix also consults these tables for OUTBOUND mail (alias
+expansion), so while the map server is down the worker's handoffs defer
+too; the worker retries for two days, and the gap is the one a relay
+restart already cost. Anything installation-specific -- a domain that
+receives but does not send, an extra alias -- stays in the static
+`virtual` and `virtual_recipients` files, listed in main.cf before the
+socketmap:
+
+```
+virtual_mailbox_domains = socketmap:inet:127.0.0.1:10027:domains
+virtual_mailbox_maps    = texthash:/etc/postfix/virtual_recipients, socketmap:inet:127.0.0.1:10027:mailboxes
+virtual_alias_maps      = texthash:/etc/postfix/virtual, socketmap:inet:127.0.0.1:10027:aliases
+```
 
 **Only the delivery worker may inject mail.** Postfix's `mynetworks` is
 loopback plus the network the worker actually submits from — and nothing
