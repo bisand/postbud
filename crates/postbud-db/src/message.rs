@@ -163,6 +163,27 @@ pub struct Claimed {
     pub body_text: Option<String>,
     pub body_html: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// The key postbud signs with, when it holds one for the sender's
+    /// domain. None leaves signing to whatever the relay does.
+    pub dkim: Option<DkimKey>,
+}
+
+#[derive(Clone)]
+pub struct DkimKey {
+    pub domain: String,
+    pub selector: String,
+    /// PKCS#1 PEM.
+    pub private_key: String,
+}
+
+// Hand-written so a debug log of a claimed message never prints the key.
+impl std::fmt::Debug for DkimKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DkimKey")
+            .field("domain", &self.domain)
+            .field("selector", &self.selector)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How long a claim may sit before another worker may take it. A worker
@@ -188,7 +209,15 @@ pub async fn claim(pool: &PgPool, worker: &str, batch: i64) -> anyhow::Result<Ve
                  limit $2
           )
       returning id, attempts, mail_from, from_name, rcpt_to, reply_to,
-                subject, body_text, body_html",
+                subject, body_text, body_html,
+                (select d.dkim_selector from sending_domain d
+                  where d.ended_at is null and d.dkim_private_key is not null
+                    and lower(d.domain) = lower(substring(mail_from from '@([^@]*)$')))
+                  as dkim_selector,
+                (select d.dkim_private_key from sending_domain d
+                  where d.ended_at is null and d.dkim_private_key is not null
+                    and lower(d.domain) = lower(substring(mail_from from '@([^@]*)$')))
+                  as dkim_private_key",
     )
     .bind(worker)
     .bind(batch)
@@ -214,9 +243,27 @@ pub async fn claim(pool: &PgPool, worker: &str, batch: i64) -> anyhow::Result<Ve
             body_text: row.get("body_text"),
             body_html: row.get("body_html"),
             attachments: attachments.remove(&id).unwrap_or_default(),
+            dkim: match (
+                row.get::<Option<String>, _>("dkim_selector"),
+                row.get::<Option<String>, _>("dkim_private_key"),
+            ) {
+                (Some(selector), Some(private_key)) => Some(DkimKey {
+                    domain: mail_from_domain(row.get("mail_from")),
+                    selector,
+                    private_key,
+                }),
+                _ => None,
+            },
         });
     }
     Ok(claimed)
+}
+
+fn mail_from_domain(mail_from: &str) -> String {
+    mail_from
+        .rsplit_once('@')
+        .map(|(_, d)| d.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// Attachments for a whole claimed batch, in ONE query.

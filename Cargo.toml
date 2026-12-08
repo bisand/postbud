@@ -83,12 +83,17 @@ lettre = { version = "0.11", default-features = false, features = [
     # 200 smtpd processes on a one-core relay, and a burst that walks into
     # Postfix's per-client connection limits for no reason.
     "pool",
+    # postbud signs with a key it generated when the domain was registered,
+    # so adding a domain touches no relay config (migration 0012).
+    "dkim",
 ] }
 # Pulls the report attachment out of the message that carried it. Reports
 # arrive as gzip, zip or bare XML, and the part's declared content type is
 # not reliable -- postbud_core::dmarc sniffs the bytes instead.
 mail-parser = "0.11"
 rand = "0.8"
+# Generates each sending domain's DKIM keypair; the same major lettre signs with.
+rsa = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

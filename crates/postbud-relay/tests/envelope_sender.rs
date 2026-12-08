@@ -74,6 +74,7 @@ fn claimed() -> Claimed {
         body_text: Some("hello".into()),
         body_html: None,
         attachments: Vec::new(),
+        dkim: None,
     }
 }
 

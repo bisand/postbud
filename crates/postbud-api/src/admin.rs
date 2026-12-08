@@ -618,12 +618,12 @@ struct DomainAdd {
     /// caller may override for include:-style setups.
     spf_expected: Option<String>,
     dkim_selector: String,
-    /// The p= value the relay signs with. Pasting the WRONG key here
-    /// would make the checker bless a broken setup, which is why the
-    /// worker compares byte-for-byte against what DNS serves — garbage
-    /// in still turns red the moment the relay's signature fails... but
-    /// the check itself can only be as honest as this value.
-    dkim_public_key: String,
+    /// Omitted or empty: postbud generates the keypair and signs itself,
+    /// so nothing on the relay changes. Given: the p= value of a key the
+    /// RELAY signs with (opendkim), and postbud does not sign. The checker
+    /// compares it byte-for-byte against DNS either way.
+    #[serde(default)]
+    dkim_public_key: Option<String>,
     mx_expected: Option<String>,
 }
 
@@ -642,16 +642,25 @@ async fn domain_add(
     if selector.is_empty() {
         return Err(ApiError::BadRequest("dkim_selector is required".into()));
     }
-    let key: String = req
+    let pasted: String = req
         .dkim_public_key
+        .unwrap_or_default()
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '"')
         .collect();
-    if key.len() < 64 {
+    let (key, private_key) = if pasted.is_empty() {
+        let (public, private) = tokio::task::spawn_blocking(generate_dkim_key)
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+            .map_err(ApiError::Internal)?;
+        (public, Some(private))
+    } else if pasted.len() < 64 {
         return Err(ApiError::BadRequest(
             "dkim_public_key looks too short to be a key — paste the p= value".into(),
         ));
-    }
+    } else {
+        (pasted, None)
+    };
     let spf = match req.spf_expected.as_deref().map(str::trim) {
         Some(s) if !s.is_empty() => s.to_string(),
         _ => match &state.spf_default {
@@ -686,6 +695,7 @@ async fn domain_add(
         &spf,
         selector,
         &key,
+        private_key.as_deref(),
         req.mx_expected
             .as_deref()
             .map(str::trim)
@@ -703,6 +713,23 @@ async fn domain_add(
         check: None,
         domain: created,
     }))
+}
+
+/// A 2048-bit RSA pair: the DNS `p=` value (base64 SubjectPublicKeyInfo,
+/// what opendkim-genkey prints) and the PKCS#1 PEM lettre signs with.
+/// RSA rather than Ed25519 because receivers still do not all verify the
+/// latter. Blocking: key generation takes a noticeable fraction of a second.
+fn generate_dkim_key() -> anyhow::Result<(String, String)> {
+    use base64::Engine;
+    use rsa::pkcs1::EncodeRsaPrivateKey;
+    use rsa::pkcs8::EncodePublicKey;
+    let private = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048)?;
+    let public = private.to_public_key().to_public_key_der()?;
+    let pem = private.to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)?;
+    Ok((
+        base64::engine::general_purpose::STANDARD.encode(public.as_bytes()),
+        pem.to_string(),
+    ))
 }
 
 async fn domain_end(
@@ -944,6 +971,24 @@ async fn ui_asset(Path(path): Path<String>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The p= value we tell the operator to publish must be the public half
+    /// of the key we sign with: a mismatch fails at every receiver while
+    /// the checker, comparing DNS to the registry, would still show green.
+    #[test]
+    fn generated_dkim_public_key_matches_the_signing_key() {
+        use base64::Engine;
+        use rsa::pkcs1::DecodeRsaPrivateKey;
+        use rsa::pkcs8::EncodePublicKey;
+        let (public, pem) = generate_dkim_key().unwrap();
+        let private = rsa::RsaPrivateKey::from_pkcs1_pem(&pem).unwrap();
+        let derived = private.to_public_key().to_public_key_der().unwrap();
+        assert_eq!(
+            public,
+            base64::engine::general_purpose::STANDARD.encode(derived.as_bytes())
+        );
+        assert!(pem.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
+    }
 
     /// The ceiling is load-bearing: without it `?limit=100000` turns
     /// keyset paging back into the full scan it exists to avoid. The

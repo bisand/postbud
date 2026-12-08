@@ -16,13 +16,18 @@ pub mod worker;
 
 use anyhow::{Context, anyhow};
 use lettre::address::Envelope;
+use lettre::message::dkim::{
+    DkimCanonicalization, DkimCanonicalizationType, DkimConfig, DkimSigningAlgorithm,
+    DkimSigningKey, dkim_sign,
+};
+use lettre::message::header::HeaderName;
 use lettre::message::{Attachment, MultiPart, SinglePart, header};
 use lettre::transport::smtp::PoolConfig;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use postbud_core::address;
-use postbud_db::message::Claimed;
+use postbud_db::message::{Claimed, DkimKey};
 
 /// The local part postbud puts on every envelope sender, and therefore the
 /// address a bounce comes back to.
@@ -133,7 +138,7 @@ impl Relay {
     /// A message we cannot even build is `Permanent` — retrying malformed
     /// input forever would hide the bug instead of surfacing it.
     pub async fn send(&self, claimed: &Claimed) -> Outcome {
-        let message = match build(claimed) {
+        let mut message = match build(claimed) {
             Ok(message) => message,
             Err(err) => {
                 return Outcome::Permanent {
@@ -142,6 +147,18 @@ impl Relay {
                 };
             }
         };
+
+        // A key that will not load is the DOMAIN's fault, not this
+        // message's, so it is retried rather than failed: an unsigned send
+        // would fail DMARC at the far end without anything here noticing.
+        if let Some(key) = &claimed.dkim
+            && let Err(err) = sign(&mut message, key)
+        {
+            return Outcome::Transient {
+                code: None,
+                detail: format!("could not load DKIM key for {}: {err:#}", key.domain),
+            };
+        }
 
         // Sent with an EXPLICIT envelope, not the one lettre would derive
         // from `From:`. The whole bounce path hangs on this: a DSN is
@@ -237,6 +254,40 @@ fn queue_id_from(response: &str) -> Option<String> {
         .take_while(|c| c.is_ascii_alphanumeric())
         .collect();
     (!id.is_empty()).then_some(id)
+}
+
+/// Sign with relaxed/relaxed: Postfix may refold headers and trailing
+/// whitespace on the way out, and simple canonicalization breaks on that.
+fn sign(message: &mut Message, key: &DkimKey) -> anyhow::Result<()> {
+    let signing_key = DkimSigningKey::new(&key.private_key, DkimSigningAlgorithm::Rsa)
+        .map_err(|e| anyhow!("{e}"))?;
+    // Reply-To is listed even when absent: a header named in h= but
+    // missing cannot be added later without breaking the signature.
+    let headers = [
+        "From",
+        "To",
+        "Subject",
+        "Date",
+        "Message-ID",
+        "Reply-To",
+        "MIME-Version",
+        "Content-Type",
+    ]
+    .into_iter()
+    .map(HeaderName::new_from_ascii_str)
+    .collect();
+    let config = DkimConfig::new(
+        key.selector.clone(),
+        key.domain.clone(),
+        signing_key,
+        headers,
+        DkimCanonicalization {
+            header: DkimCanonicalizationType::Relaxed,
+            body: DkimCanonicalizationType::Relaxed,
+        },
+    );
+    dkim_sign(message, &config);
+    Ok(())
 }
 
 fn build(claimed: &Claimed) -> anyhow::Result<Message> {
@@ -335,6 +386,7 @@ mod tests {
             body_text: Some("Attached.".into()),
             body_html: None,
             attachments: Vec::new(),
+            dkim: None,
         }
     }
 
@@ -357,6 +409,51 @@ mod tests {
                 .find(|l| l.starts_with("Message-ID"))
                 .unwrap_or("(absent)")
         );
+    }
+
+    #[test]
+    fn a_held_key_signs_as_the_senders_domain() {
+        use rsa::pkcs1::EncodeRsaPrivateKey;
+        let pem = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048)
+            .unwrap()
+            .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
+            .unwrap()
+            .to_string();
+        let mut message = build(&claimed(uuid::Uuid::new_v4())).unwrap();
+        let key = DkimKey {
+            domain: "sender.example".into(),
+            selector: "pb1".into(),
+            private_key: pem,
+        };
+        sign(&mut message, &key).expect("signing");
+        let raw = String::from_utf8_lossy(&message.formatted()).to_string();
+        let sig = raw
+            .split("\r\n")
+            .skip_while(|l| !l.to_ascii_lowercase().starts_with("dkim-signature:"))
+            .take_while(|l| {
+                l.to_ascii_lowercase().starts_with("dkim-signature:") || l.starts_with([' ', '\t'])
+            })
+            .collect::<String>();
+        for tag in [
+            "d=sender.example",
+            "s=pb1",
+            "a=rsa-sha256",
+            "c=relaxed/relaxed",
+            "message-id",
+        ] {
+            assert!(sig.contains(tag), "missing {tag} in {sig}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_key_is_an_error_not_an_unsigned_send() {
+        let mut message = build(&claimed(uuid::Uuid::new_v4())).unwrap();
+        let key = DkimKey {
+            domain: "sender.example".into(),
+            selector: "pb1".into(),
+            private_key: "not a key".into(),
+        };
+        assert!(sign(&mut message, &key).is_err());
     }
 
     #[test]

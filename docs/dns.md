@@ -46,10 +46,12 @@ easy to blow past.
 
 ### DKIM
 
-2048-bit, one selector per domain and per stream. The private key lives on
-the relay host, applied by OpenDKIM, and exists nowhere else — not in this
-repository, not in a Kubernetes secret, not in a backup. Rotation is a new
-selector, not a replaced key.
+2048-bit, one selector per domain and per stream. postbud generates the
+pair when the domain is registered and signs every message itself; the
+admin UI shows the record to publish. The private key lives in postbud's
+database — and therefore in its backups, so protect those accordingly —
+and never in this repository. Rotation is a new selector, not a replaced
+key.
 
 ```
 s2026a._domainkey.example.com.  TXT  "v=DKIM1; k=rsa; p=MIIBIjANBg…"

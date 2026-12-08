@@ -86,13 +86,24 @@ reputation checklist in [docs/dns.md](docs/dns.md).
   exist. The LIVE list stays on `tenant.from_domains` where the send path
   reads it — nothing reads the history to make a decision. The Message-ID's domain is the SENDER's domain, never an
   installation hostname baked into the code.
-- **No secrets in this repo.** The DKIM private key is a Kubernetes
-  Secret, mounted into the opendkim container -- NOT a file on a host any
-  more, and never in git. That was a deliberate trade: a hostPath key is
-  better protected at rest (k3s does not encrypt secrets by default) but
-  invisible to `kubectl`, absent from every manifest, and forgotten the
-  day the node is rebuilt. `scripts/secrets-sync.sh` takes and restores
-  copies, showing fingerprints rather than values. API keys are stored as
+- **postbud signs DKIM itself** (0012). Registering a domain without a
+  public key generates a 2048-bit RSA pair; the private half is stored on
+  `sending_domain.dkim_private_key`, carried on the claim, and the worker
+  signs (lettre, relaxed/relaxed) before handoff. That makes adding a
+  domain one form instead of key generation + Secret + opendkim tables +
+  a relay restart. The deliberate cost: the key lives in Postgres and so
+  in its BACKUPS. The API never returns it, `DkimKey`'s Debug omits it,
+  and a key that will not load is a TRANSIENT failure, never an unsigned
+  send. Domains registered with a pasted public key have no private key
+  here and are still signed by opendkim from the `postbud-dkim` Secret.
+- **No secrets in this repo.** The relay-held DKIM keys (domains from
+  before 0012) are a Kubernetes Secret, mounted into the opendkim
+  container -- NOT a file on a host any more, and never in git. That was
+  a deliberate trade: a hostPath key is better protected at rest (k3s
+  does not encrypt secrets by default) but invisible to `kubectl`, absent
+  from every manifest, and forgotten the day the node is rebuilt.
+  `scripts/secrets-sync.sh` takes and restores copies, showing
+  fingerprints rather than values. API keys are stored as
   SHA-256 digests (a 32-byte random key needs no password hash) and shown
   exactly once.
 - **Message bodies are personal data** and are purged after

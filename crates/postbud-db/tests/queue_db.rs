@@ -79,6 +79,55 @@ async fn the_queue_notifies_only_for_real_work_and_claims_keep_their_attachments
 
     notifications_are_only_for_queued_messages(&pool, tenant_id).await;
     a_claimed_batch_keeps_each_message_with_its_own_attachments(&pool, tenant_id).await;
+    a_claim_carries_the_senders_dkim_key(&pool, tenant_id).await;
+}
+
+/// The worker signs with whatever key the claim carries, so the claim must
+/// carry exactly the key of the SENDER's domain -- matched case-blind, as
+/// addresses arrive in whatever case the caller typed -- and none for a
+/// domain postbud holds no key for, which the relay still signs.
+async fn a_claim_carries_the_senders_dkim_key(pool: &sqlx::PgPool, tenant_id: Uuid) {
+    let domain = format!("dkim-{}.test", Uuid::new_v4().simple());
+    let registered = postbud_db::domain::add(
+        pool,
+        &domain,
+        "v=spf1 -all",
+        "pb1",
+        "public",
+        Some("PRIVATE PEM"),
+        None,
+        None,
+        "queue_db.rs",
+    )
+    .await
+    .expect("registering domain");
+
+    let mut signed = draft(tenant_id, "dkim@example.net");
+    signed.mail_from = format!("Sender@{}", domain.to_uppercase());
+    let signed = message::accept(pool, &signed).await.expect("accepting").id;
+    let unsigned = message::accept(pool, &draft(tenant_id, "dkim@example.net"))
+        .await
+        .expect("accepting")
+        .id;
+
+    let claimed = claim_until_found(pool, &[signed, unsigned]).await;
+    let key_of = |id| {
+        claimed
+            .iter()
+            .find(|c| c.id == id)
+            .expect("claimed")
+            .dkim
+            .clone()
+    };
+    let key = key_of(signed).expect("a key for the registered domain");
+    assert_eq!(key.domain, domain);
+    assert_eq!(key.selector, "pb1");
+    assert_eq!(key.private_key, "PRIVATE PEM");
+    assert!(key_of(unsigned).is_none(), "no key held for queue.test");
+
+    postbud_db::domain::end(pool, registered.id, "queue_db.rs")
+        .await
+        .expect("ending domain");
 }
 
 /// A notification must arrive for work a worker can actually do, and for

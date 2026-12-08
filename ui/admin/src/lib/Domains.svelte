@@ -40,13 +40,14 @@
         body: JSON.stringify({
           domain: domain.trim(),
           dkim_selector: selector.trim(),
-          dkim_public_key: publicKey.trim(),
+          // Empty: postbud generates the key and signs itself.
+          dkim_public_key: publicKey.trim() || null,
           spf_expected: spf.trim() || null,
           mx_expected: mx.trim() || null,
           dmarc_policy_expected: dmarcPolicy || null,
         }),
       });
-      notice = `${created.domain} registered — the worker checks it within a minute, then every 15 minutes until all records are green.`;
+      notice = `${created.domain} registered — publish the records below; the worker checks them within a minute, then every 15 minutes until all are green.`;
       domain = "";
       publicKey = "";
       dmarcPolicy = "";
@@ -325,10 +326,10 @@
       <div class="card-body gap-3">
         <h2 class="card-title text-base">Register domain</h2>
         <p class="text-sm opacity-70">
-          The DKIM public key is the <code>p=</code> value from the relay's
-          key file for this domain (<code>/etc/dkimkeys/&lt;domain&gt;.txt</code>) —
-          the checker verifies DNS serves <em>exactly this key</em>, so a
-          wrong paste shows up as a mismatch, never as a false green.
+          postbud generates the DKIM key and signs with it — publish the
+          records it shows and you are done. Paste a public key only for a
+          key the relay itself signs with; the checker then verifies DNS
+          serves <em>exactly that key</em>.
         </p>
         <form class="flex flex-col gap-2" onsubmit={add}>
           <div class="flex flex-wrap gap-2">
@@ -359,8 +360,8 @@
             </label>
           </div>
           <label class="form-control">
-            <span class="label-text text-xs mb-1">DKIM public key (p= value)</span>
-            <textarea class="textarea textarea-bordered textarea-sm font-mono text-xs" rows="3" bind:value={publicKey} required></textarea>
+            <span class="label-text text-xs mb-1">DKIM public key (blank = generate; paste only for a relay-held key)</span>
+            <textarea class="textarea textarea-bordered textarea-sm font-mono text-xs" rows="2" bind:value={publicKey}></textarea>
           </label>
           <label class="form-control">
             <span class="label-text text-xs mb-1">Expected SPF (blank = installation default)</span>

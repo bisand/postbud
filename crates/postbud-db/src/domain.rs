@@ -71,6 +71,7 @@ pub async fn add(
     spf_expected: &str,
     dkim_selector: &str,
     dkim_public_key: &str,
+    dkim_private_key: Option<&str>,
     mx_expected: Option<&str>,
     dmarc_policy_expected: Option<&str>,
     created_by: &str,
@@ -78,8 +79,8 @@ pub async fn add(
     let row = sqlx::query(
         "insert into sending_domain
              (domain, spf_expected, dkim_selector, dkim_public_key,
-              mx_expected, dmarc_policy_expected, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7)
+              mx_expected, dmarc_policy_expected, created_by, dkim_private_key)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
          returning id, domain, spf_expected, dmarc_policy_expected,
                    dkim_selector, dkim_public_key,
                    mx_expected, created_at, created_by",
@@ -91,6 +92,7 @@ pub async fn add(
     .bind(mx_expected)
     .bind(dmarc_policy_expected)
     .bind(created_by)
+    .bind(dkim_private_key)
     .fetch_one(pool)
     .await
     .map_err(|e| match &e {

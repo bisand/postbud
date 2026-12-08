@@ -1,0 +1,15 @@
+-- postbud signs DKIM itself, with a key it generated when the domain was
+-- registered.
+--
+-- Adding a domain used to take five steps in three places: generate a
+-- key on some machine, add it to the relay's Secret, edit opendkim's
+-- KeyTable and SigningTable, restart the relay (which stops mail), and
+-- paste the public half into the registry. Generating the pair here
+-- makes it one form.
+--
+-- The trade is deliberate: the private key now lives in Postgres and so
+-- in every backup of it. The API never returns it.
+--
+-- Null = postbud does not sign for this domain; whatever the relay does
+-- (opendkim, for domains registered before this) still applies.
+alter table sending_domain add column dkim_private_key text;
