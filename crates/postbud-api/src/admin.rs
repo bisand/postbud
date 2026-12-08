@@ -618,12 +618,6 @@ struct DomainAdd {
     /// caller may override for include:-style setups.
     spf_expected: Option<String>,
     dkim_selector: String,
-    /// Omitted or empty: postbud generates the keypair and signs itself,
-    /// so nothing on the relay changes. Given: the p= value of a key the
-    /// RELAY signs with (opendkim), and postbud does not sign. The checker
-    /// compares it byte-for-byte against DNS either way.
-    #[serde(default)]
-    dkim_public_key: Option<String>,
     mx_expected: Option<String>,
 }
 
@@ -642,25 +636,12 @@ async fn domain_add(
     if selector.is_empty() {
         return Err(ApiError::BadRequest("dkim_selector is required".into()));
     }
-    let pasted: String = req
-        .dkim_public_key
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '"')
-        .collect();
-    let (key, private_key) = if pasted.is_empty() {
-        let (public, private) = tokio::task::spawn_blocking(generate_dkim_key)
-            .await
-            .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
-            .map_err(ApiError::Internal)?;
-        (public, Some(private))
-    } else if pasted.len() < 64 {
-        return Err(ApiError::BadRequest(
-            "dkim_public_key looks too short to be a key — paste the p= value".into(),
-        ));
-    } else {
-        (pasted, None)
-    };
+    // Always generated: nothing behind postbud signs any more, so a domain
+    // registered with a key postbud does not hold would send unsigned.
+    let (key, private_key) = tokio::task::spawn_blocking(generate_dkim_key)
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?
+        .map_err(ApiError::Internal)?;
     let spf = match req.spf_expected.as_deref().map(str::trim) {
         Some(s) if !s.is_empty() => s.to_string(),
         _ => match &state.spf_default {
@@ -695,7 +676,7 @@ async fn domain_add(
         &spf,
         selector,
         &key,
-        private_key.as_deref(),
+        &private_key,
         req.mx_expected
             .as_deref()
             .map(str::trim)

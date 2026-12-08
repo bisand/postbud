@@ -71,7 +71,7 @@ pub async fn add(
     spf_expected: &str,
     dkim_selector: &str,
     dkim_public_key: &str,
-    dkim_private_key: Option<&str>,
+    dkim_private_key: &str,
     mx_expected: Option<&str>,
     dmarc_policy_expected: Option<&str>,
     created_by: &str,
@@ -102,55 +102,6 @@ pub async fn add(
         _ => anyhow::Error::new(e).context("adding sending domain"),
     })?;
     Ok(row_to_domain(row))
-}
-
-/// Hand postbud the private key a domain's relay-held signing key used, so
-/// postbud signs for it from now on.
-///
-/// The update only matches when the key's public half is EXACTLY the one
-/// registered -- a wrong file would otherwise sign every message with a
-/// key DNS does not publish, failing at every receiver while the checker,
-/// comparing DNS to the registry, stays green. It also never replaces a
-/// key postbud already holds: changing a signing key is a new selector.
-pub async fn import_private_key(
-    pool: &PgPool,
-    domain: &str,
-    derived_public_key: &str,
-    private_key: &str,
-) -> anyhow::Result<()> {
-    let updated = sqlx::query(
-        "update sending_domain set dkim_private_key = $3
-          where lower(domain) = lower($1) and ended_at is null
-            and dkim_private_key is null and dkim_public_key = $2",
-    )
-    .bind(domain)
-    .bind(derived_public_key)
-    .bind(private_key)
-    .execute(pool)
-    .await
-    .context("storing DKIM private key")?;
-    if updated.rows_affected() == 1 {
-        return Ok(());
-    }
-
-    let row = sqlx::query(
-        "select dkim_public_key, dkim_private_key is not null as held
-           from sending_domain where lower(domain) = lower($1) and ended_at is null",
-    )
-    .bind(domain)
-    .fetch_optional(pool)
-    .await
-    .context("loading sending domain")?;
-    Err(match row {
-        None => anyhow!("'{domain}' is not a registered sending domain"),
-        Some(r) if r.get::<bool, _>("held") => {
-            anyhow!("postbud already holds a key for '{domain}'; nothing changed")
-        }
-        Some(_) => anyhow!(
-            "this key's public half is not the one registered for '{domain}' -- \
-             it would sign with a key DNS does not publish; nothing changed"
-        ),
-    })
 }
 
 pub async fn end(pool: &PgPool, id: i64, ended_by: &str) -> anyhow::Result<bool> {

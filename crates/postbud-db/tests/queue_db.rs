@@ -80,52 +80,6 @@ async fn the_queue_notifies_only_for_real_work_and_claims_keep_their_attachments
     notifications_are_only_for_queued_messages(&pool, tenant_id).await;
     a_claimed_batch_keeps_each_message_with_its_own_attachments(&pool, tenant_id).await;
     a_claim_carries_the_senders_dkim_key(&pool, tenant_id).await;
-    an_imported_key_must_match_the_registered_one(&pool).await;
-}
-
-/// Importing a relay-held key is the one way a private key reaches a
-/// domain after registration; it must refuse the wrong key and must never
-/// replace a key already held.
-async fn an_imported_key_must_match_the_registered_one(pool: &sqlx::PgPool) {
-    use postbud_db::domain;
-    let name = format!("import-{}.test", Uuid::new_v4().simple());
-    let registered = domain::add(
-        pool,
-        &name,
-        "v=spf1 -all",
-        "pb1",
-        "PUBLIC",
-        None,
-        None,
-        None,
-        "queue_db.rs",
-    )
-    .await
-    .expect("registering domain");
-
-    let wrong = domain::import_private_key(pool, &name, "OTHER", "PEM").await;
-    assert!(
-        wrong
-            .unwrap_err()
-            .to_string()
-            .contains("not the one registered")
-    );
-    domain::import_private_key(pool, &name.to_uppercase(), "PUBLIC", "PEM")
-        .await
-        .expect("the matching key imports");
-    let again = domain::import_private_key(pool, &name, "PUBLIC", "PEM2").await;
-    assert!(again.unwrap_err().to_string().contains("already holds"));
-    let missing = domain::import_private_key(pool, "absent.test", "PUBLIC", "PEM").await;
-    assert!(
-        missing
-            .unwrap_err()
-            .to_string()
-            .contains("not a registered")
-    );
-
-    domain::end(pool, registered.id, "queue_db.rs")
-        .await
-        .expect("ending domain");
 }
 
 /// The worker signs with whatever key the claim carries, so the claim must
@@ -140,7 +94,7 @@ async fn a_claim_carries_the_senders_dkim_key(pool: &sqlx::PgPool, tenant_id: Uu
         "v=spf1 -all",
         "pb1",
         "public",
-        Some("PRIVATE PEM"),
+        "PRIVATE PEM",
         None,
         None,
         "queue_db.rs",

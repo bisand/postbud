@@ -127,7 +127,7 @@ spec:
             # The Postfix relay runs on the host. 10.42.0.1 is the cni0
             # bridge -- the host as a pod sees it. Traffic never leaves
             # the box, which is why TLS is off on this hop; the DKIM
-            # signature is applied on the far side by OpenDKIM.
+            # signature is applied here, before handoff.
             - name: RELAY_HOST
               value: "10.42.0.1"
             - name: RELAY_PORT

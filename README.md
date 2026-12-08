@@ -40,16 +40,16 @@ drops below a day).
 ```
 app A ─┐
        ├─ HTTP ─→ postbud ─ SMTP ─→ Postfix ─→ the internet
-app B ─┘         (cluster)         (own VM, owns the IP + PTR + DKIM key)
+app B ─┘         (cluster)         (own VM, owns the IP + PTR)
                     │                  │
                  Postgres         bounces ─→ postbud bounce-ingest
 ```
 
 postbud runs wherever the applications run. The relay runs on its own VM
 with its own IPv4 and PTR record, and holds no credentials and no state
-worth backing up: losing it costs an IP address, not a secret. The DKIM
-private key exists in exactly one place — OpenDKIM on the relay host —
-and never in this repository.
+worth backing up: losing it costs an IP address, not a secret. DKIM is
+signed by postbud itself, with a key it generates when a sending domain
+is registered and keeps in Postgres — never in this repository.
 
 **One identifier survives all three hops.** The caller's idempotency key
 identifies the business event; Postfix's queue id, captured from its
@@ -132,10 +132,10 @@ Publish exactly one. A second `v=spf1` record on the same name is a
 PermError for the *whole* domain (RFC 7208), so a domain with two records
 — even when one is right — is treated as having none.
 
-**4. DKIM.** OpenDKIM on the relay signs with a private key that exists
-only there; publish the matching public key at
-`<selector>._domainkey.<domain>`. A record whose key is *not* the one the
-relay signs with looks perfectly fine to the eye and fails at every
+**4. DKIM.** postbud generates the key when you register the domain and
+signs with it; publish the record the admin UI shows at
+`<selector>._domainkey.<domain>`. A record whose key is *not* the one
+postbud signs with looks perfectly fine to the eye and fails at every
 receiver, so postbud compares the published key against the signing key
 byte for byte rather than merely checking that a record exists.
 

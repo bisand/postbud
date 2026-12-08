@@ -18,9 +18,7 @@ postbud-relay.workspace = true
 
 anyhow.workspace = true
 axum.workspace = true
-base64.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
-rsa.workspace = true
 sqlx.workspace = true
 tokio.workspace = true

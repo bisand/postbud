@@ -21,8 +21,8 @@ reputation checklist in [docs/dns.md](docs/dns.md).
   rather than running beside it. Two rails means two suppression lists
   that disagree, and one system mailing addresses the other knows are
   dead.
-- **The relay runs in the cluster**, not on the host: Postfix, opendkim
-  and the queue reporter are three containers in one pod
+- **The relay runs in the cluster**, not on the host: Postfix and the
+  queue reporter are two containers in one pod
   (deploy/relay.yaml), with `hostNetwork` so inbound port 25 sees the
   real client address and outbound still leaves as the node's IP. Its
   config is NOT in this repo -- main.cf names hosts and domains -- so the
@@ -86,26 +86,22 @@ reputation checklist in [docs/dns.md](docs/dns.md).
   exist. The LIVE list stays on `tenant.from_domains` where the send path
   reads it — nothing reads the history to make a decision. The Message-ID's domain is the SENDER's domain, never an
   installation hostname baked into the code.
-- **postbud signs DKIM itself** (0012). Registering a domain without a
-  public key generates a 2048-bit RSA pair; the private half is stored on
-  `sending_domain.dkim_private_key`, carried on the claim, and the worker
-  signs (lettre, relaxed/relaxed) before handoff. That makes adding a
-  domain one form instead of key generation + Secret + opendkim tables +
-  a relay restart. The deliberate cost: the key lives in Postgres and so
-  in its BACKUPS. The API never returns it, `DkimKey`'s Debug omits it,
-  and a key that will not load is a TRANSIENT failure, never an unsigned
-  send. Domains registered with a pasted public key have no private key
-  here and are signed by opendkim from the `postbud-dkim` Secret until
-  `postbud domain import-key --domain D < key.pem` hands theirs over --
-  refused unless its public half is exactly the registered one, and never
-  replacing a key already held.
-- **No secrets in this repo.** The relay-held DKIM keys (domains from
-  before 0012) are a Kubernetes Secret, mounted into the opendkim
-  container -- NOT a file on a host any more, and never in git. That was
-  a deliberate trade: a hostPath key is better protected at rest (k3s
-  does not encrypt secrets by default) but invisible to `kubectl`, absent
-  from every manifest, and forgotten the day the node is rebuilt.
-  `scripts/secrets-sync.sh` takes and restores copies, showing
+- **postbud signs DKIM itself** (0012); the relay has no milter and
+  holds no key. Registering a domain generates a 2048-bit RSA pair; the
+  private half is stored on `sending_domain.dkim_private_key`, carried on
+  the claim, and the worker signs (lettre, relaxed/relaxed) before
+  handoff. That makes adding a domain one form instead of key generation
+  + Secret + opendkim tables + a relay restart. The deliberate cost: the
+  key lives in Postgres and so in its BACKUPS. The API never returns it,
+  `DkimKey`'s Debug omits it, and a key that will not load is a TRANSIENT
+  failure, never an unsigned send. There is no way to register a domain
+  with a key postbud does not hold: with no milter behind it, such a
+  domain would send unsigned. Signed headers are only ones lettre keeps
+  in `headers()` -- `Content-Type` of a multipart lives in the body, and
+  listing it once made every signature fail while opendkim's, beside it,
+  hid that.
+- **No secrets in this repo.** Kubernetes Secrets are created out of
+  band; `scripts/secrets-sync.sh` takes and restores copies, showing
   fingerprints rather than values. API keys are stored as
   SHA-256 digests (a 32-byte random key needs no password hash) and shown
   exactly once.

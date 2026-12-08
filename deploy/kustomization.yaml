@@ -29,11 +29,11 @@ resources:
 # affect mail -- a dashboard fix restarting the MTA.
 #
 # That includes postbud-queue-report, which is the postbud image under a
-# second name. Pinning only postfix and opendkim did NOT work: the
+# second name. Pinning only the relay's own images did NOT work: the
 # reporter runs the postbud binary, so `name: postbud` matched inside
 # the relay pod and rolled it anyway.
 #
-# Bump these three when the relay changes. Leaving them behind is not
+# Bump these two when the relay changes. Leaving them behind is not
 # drift; it is the point.
 images:
   - name: postbud
@@ -44,7 +44,4 @@ images:
     newTag: v0.11.2
   - name: postbud-postfix
     newName: ghcr.io/bisand/postbud-postfix
-    newTag: v0.11.0
-  - name: postbud-opendkim
-    newName: ghcr.io/bisand/postbud-opendkim
     newTag: v0.11.0

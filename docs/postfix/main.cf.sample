@@ -2,7 +2,7 @@
 #
 # This host does one job: hold the IP reputation and put mail on the wire.
 # It has no database, no application code and no state worth backing up
-# beyond /etc/postfix and the DKIM key. postbud, in the k3s cluster, owns
+# beyond /etc/postfix. postbud, in the k3s cluster, owns
 # the queue, the suppression list and the delivery record.
 #
 # NOT a drop-in file -- read it, adapt the marked values, and check
@@ -72,12 +72,8 @@ smtpd_tls_key_file = /etc/letsencrypt/live/mail.example.com/privkey.pem
 
 # ----------------------------------------------------------------- DKIM
 #
-# OpenDKIM as a milter. The private key lives here and ONLY here -- not in
-# this repository, not in postbud, not in any Kubernetes secret.
-milter_default_action = accept
-milter_protocol = 6
-smtpd_milters = inet:127.0.0.1:8891
-non_smtpd_milters = inet:127.0.0.1:8891
+# None here. postbud signs every message before handing it over, so the
+# relay needs no milter and holds no key.
 
 # ------------------------------------------------------- bounce handling
 #

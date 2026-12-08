@@ -11,7 +11,6 @@
   // Add form.
   let domain = $state("");
   let selector = $state("pb2026a");
-  let publicKey = $state("");
   let spf = $state("");
   let mx = $state("");
   let dmarcPolicy = $state("");
@@ -40,8 +39,6 @@
         body: JSON.stringify({
           domain: domain.trim(),
           dkim_selector: selector.trim(),
-          // Empty: postbud generates the key and signs itself.
-          dkim_public_key: publicKey.trim() || null,
           spf_expected: spf.trim() || null,
           mx_expected: mx.trim() || null,
           dmarc_policy_expected: dmarcPolicy || null,
@@ -49,7 +46,6 @@
       });
       notice = `${created.domain} registered — publish the records below; the worker checks them within a minute, then every 15 minutes until all are green.`;
       domain = "";
-      publicKey = "";
       dmarcPolicy = "";
       spf = "";
       mx = "";
@@ -327,9 +323,8 @@
         <h2 class="card-title text-base">Register domain</h2>
         <p class="text-sm opacity-70">
           postbud generates the DKIM key and signs with it — publish the
-          records it shows and you are done. Paste a public key only for a
-          key the relay itself signs with; the checker then verifies DNS
-          serves <em>exactly that key</em>.
+          records it shows and you are done. The checker verifies DNS serves
+          <em>exactly that key</em>.
         </p>
         <form class="flex flex-col gap-2" onsubmit={add}>
           <div class="flex flex-wrap gap-2">
@@ -359,10 +354,6 @@
               </select>
             </label>
           </div>
-          <label class="form-control">
-            <span class="label-text text-xs mb-1">DKIM public key (blank = generate; paste only for a relay-held key)</span>
-            <textarea class="textarea textarea-bordered textarea-sm font-mono text-xs" rows="2" bind:value={publicKey}></textarea>
-          </label>
           <label class="form-control">
             <span class="label-text text-xs mb-1">Expected SPF (blank = installation default)</span>
             <input class="input input-bordered input-sm font-mono" bind:value={spf} placeholder="v=spf1 ip4:… -all" />

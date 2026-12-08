@@ -177,7 +177,7 @@ wrong when it is the address that is dead.
 | | Runs on | Holds |
 | --- | --- | --- |
 | postbud + Postgres | wherever the apps run | queue, suppression list, delivery history, message bodies |
-| Postfix + OpenDKIM + queue reporter | three containers in one pod on the relay node, `hostNetwork` for port 25 | the IP reputation |
+| Postfix + queue reporter | two containers in one pod on the relay node, `hostNetwork` for port 25 | the IP reputation |
 
 The relay holds no application credentials. DKIM signing has moved into
 postbud: registering a sending domain generates its keypair, the private
@@ -186,9 +186,9 @@ worker signs each message before handing it over. Adding a domain is then
 one form -- no Secret to edit, no opendkim tables, no relay restart. The
 cost is that the key is in the database and its backups, which is
 accepted: whoever holds the database already holds the queue and every
-message body. Domains registered before this still carry a pasted public
-key, have no private key in postbud, and are signed by opendkim from a
-mounted Secret, which is never in this repository.
+message body. The relay used to run opendkim as a milter with keys from a
+mounted Secret; those keys were imported into postbud and opendkim
+removed, so the relay now holds no key at all.
 
 **Only the delivery worker may inject mail.** Postfix's `mynetworks` is
 loopback plus the network the worker actually submits from — and nothing

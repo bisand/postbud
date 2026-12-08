@@ -13,9 +13,12 @@
 # names do not resolve here, which is why postbud is reached on the
 # node's loopback below rather than by service name.
 #
-# Config and keys are NOT in this repo: they name hosts, domains and
-# addresses, and this repo stays generic. They are created out of band --
-# see scripts/secrets-sync.sh for keeping a copy of the secrets.
+# Config is NOT in this repo: it names hosts, domains and addresses, and
+# this repo stays generic. It is created out of band -- see
+# scripts/secrets-sync.sh for keeping a copy of the secrets.
+#
+# No DKIM here: postbud signs before handoff, with keys it holds per
+# sending domain. The relay used to run opendkim as a milter.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -53,9 +56,7 @@ spec:
       hostNetwork: true
       dnsPolicy: Default
       # No fsGroup: it makes every mounted volume group writable, which
-      # Postfix rejects as an unsafe queue directory. The DKIM keys are
-      # made readable by copying them instead -- see the opendkim
-      # container's command.
+      # Postfix rejects as an unsafe queue directory.
       initContainers:
         # A self-signed cert for inbound STARTTLS, generated per pod.
         # The host used Debian's snakeoil cert, which is also self-signed
@@ -71,12 +72,10 @@ spec:
               set -eu
               # The queue directory must not be world writable. local-path
               # provisions volumes 0777, and Postfix will not run `pickup`
-              # on a spool it considers unsafe -- SILENTLY: mail stops in
-              # maildrop, never reaches cleanup, so the milter never sees
-              # it and messages would go out UNSIGNED under
-              # milter_default_action = accept. Everything reports healthy
-              # while nothing is signed, which is why this is fixed here
-              # rather than hoped for.
+              # on a spool it considers unsafe -- SILENTLY: locally
+              # submitted mail stops in maildrop and never reaches cleanup
+              # while everything reports healthy, which is why this is
+              # fixed here rather than hoped for.
               chown root:root /var/spool/postfix
               chmod 0755 /var/spool/postfix
 
@@ -144,41 +143,6 @@ spec:
           resources:
             requests: { memory: 64Mi, cpu: 10m }
             limits: { memory: 256Mi }
-        - name: opendkim
-          image: postbud-opendkim
-          # busybox syslogd in front, writing to this container's stdout,
-          # because opendkim can only log via syslog and a container has
-          # no syslogd. Running without it saves a process and costs the
-          # ability to diagnose anything: Postfix reports only that the
-          # milter refused a message, never why.
-          command:
-            - sh
-            - -c
-            - |
-              set -eu
-              syslogd -O /dev/stdout -n &
-
-              # opendkim refuses a key whose DIRECTORY is readable by
-              # others, and Kubernetes mounts secret volumes world
-              # readable whatever defaultMode says about the files. So
-              # the keys are copied into a directory we own, and the
-              # check stays on rather than being switched off.
-              #
-              # KeyTable already points at /etc/dkimkeys, so the copy
-              # lands where the config expects and nothing else changes.
-              mkdir -p /etc/dkimkeys
-              cp /run/dkim-src/*.private /etc/dkimkeys/
-              chown -R opendkim:opendkim /etc/dkimkeys
-              chmod 0700 /etc/dkimkeys
-              chmod 0400 /etc/dkimkeys/*.private
-
-              exec opendkim -f -x /etc/opendkim/opendkim.conf
-          volumeMounts:
-            - { name: opendkim-config, mountPath: /etc/opendkim, readOnly: true }
-            - { name: dkim-keys, mountPath: /run/dkim-src, readOnly: true }
-          resources:
-            requests: { memory: 32Mi, cpu: 5m }
-            limits: { memory: 128Mi }
         # Moved in from its own DaemonSet at cutover: there is one queue
         # again, and it is this pod's. Sharing the spool volume means it
         # reads the same showq the Postfix beside it is serving.
@@ -230,17 +194,6 @@ spec:
         - name: postfix-config
           configMap:
             name: postbud-postfix-config
-        - name: opendkim-config
-          configMap:
-            name: postbud-opendkim-config
-        - name: dkim-keys
-          secret:
-            secretName: postbud-dkim
-            # Read by the container's root before it drops privileges,
-            # then copied to a directory opendkim owns. The mode here is
-            # about who can read the MOUNT; the copy is what satisfies
-            # opendkim's own check on the directory.
-            defaultMode: 0400
         - name: bounce-token
           secret:
             secretName: postbud-secrets

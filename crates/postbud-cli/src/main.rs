@@ -58,9 +58,6 @@ enum Command {
     /// checking that a mailbox is reachable should not mean starting a
     /// delivery worker and waiting an hour to find out.
     DmarcFetch,
-    /// Sending-domain administration.
-    #[command(subcommand)]
-    Domain(DomainCommand),
     /// Blank message bodies that have outlived their delivery.
     Purge {
         /// Override BODY_RETENTION_DAYS.
@@ -85,20 +82,6 @@ enum TenantCommand {
     },
     /// List tenants.
     List,
-}
-
-#[derive(Subcommand)]
-enum DomainCommand {
-    /// Hand postbud a registered domain's existing DKIM private key, read
-    /// on stdin as PEM (PKCS#1 or PKCS#8), so postbud signs for it.
-    ///
-    /// stdin rather than a path so the key can be piped straight out of
-    /// wherever it lives without landing on another disk. Refused unless
-    /// its public half is exactly the registered one.
-    ImportKey {
-        #[arg(long)]
-        domain: String,
-    },
 }
 
 #[tokio::main]
@@ -230,16 +213,6 @@ async fn main() -> Result<()> {
             );
         }
 
-        Command::Domain(DomainCommand::ImportKey { domain }) => {
-            let mut pem = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut pem)
-                .context("reading the key from stdin")?;
-            let (public, pkcs1) = dkim_key_from_pem(&pem)?;
-            let pool = pool().await?;
-            postbud_db::domain::import_private_key(&pool, &domain, &public, &pkcs1).await?;
-            println!("postbud now signs for {domain}");
-        }
-
         Command::Purge { days } => {
             let pool = pool().await?;
             let days = match days {
@@ -351,48 +324,7 @@ fn collect_report_files(paths: &[std::path::PathBuf]) -> Vec<std::path::PathBuf>
     out
 }
 
-/// The DNS `p=` value of a PEM private key, and the key re-encoded as the
-/// PKCS#1 PEM the signer loads. opendkim-genkey on OpenSSL 3 writes
-/// PKCS#8, which the signer would refuse.
-fn dkim_key_from_pem(pem: &str) -> Result<(String, String)> {
-    use base64::Engine;
-    use rsa::pkcs1::{DecodeRsaPrivateKey, EncodeRsaPrivateKey};
-    use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey, LineEnding};
-    let key = rsa::RsaPrivateKey::from_pkcs8_pem(pem)
-        .or_else(|_| rsa::RsaPrivateKey::from_pkcs1_pem(pem))
-        .map_err(|_| anyhow::anyhow!("stdin is not an RSA private key in PEM"))?;
-    let public = key.to_public_key().to_public_key_der()?;
-    Ok((
-        base64::engine::general_purpose::STANDARD.encode(public.as_bytes()),
-        key.to_pkcs1_pem(LineEnding::LF)?.to_string(),
-    ))
-}
-
 async fn pool() -> Result<sqlx::PgPool> {
     let url = std::env::var("DATABASE_URL").context("DATABASE_URL is required")?;
     postbud_db::connect(&url).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Both encodings of one key must import as the same key, and the
-    /// error must never echo stdin -- it may be most of a private key.
-    #[test]
-    fn pkcs8_and_pkcs1_import_alike_and_garbage_is_not_echoed() {
-        use rsa::pkcs1::EncodeRsaPrivateKey;
-        use rsa::pkcs8::{EncodePrivateKey, LineEnding};
-        let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
-        let pkcs8 = key.to_pkcs8_pem(LineEnding::LF).unwrap();
-        let pkcs1 = key.to_pkcs1_pem(LineEnding::LF).unwrap();
-        let a = dkim_key_from_pem(&pkcs8).unwrap();
-        assert_eq!(a, dkim_key_from_pem(&pkcs1).unwrap());
-        assert!(a.1.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
-
-        let err = dkim_key_from_pem("secret-ish bytes")
-            .unwrap_err()
-            .to_string();
-        assert!(!err.contains("secret-ish"));
-    }
 }

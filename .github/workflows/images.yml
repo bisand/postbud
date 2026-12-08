@@ -23,7 +23,7 @@ jobs:
       contents: write
       packages: write
     strategy:
-      # One release, three images, one tag across all of them. The relay
+      # One release, two images, one tag across all of them. The relay
       # images carry no build of ours -- they are `apk add` and a config
       # mount -- but they are versioned together so `newTag` in
       # deploy/kustomization.yaml stays the single line that says what is
@@ -34,8 +34,6 @@ jobs:
             dockerfile: Dockerfile
           - suffix: "-postfix"
             dockerfile: docker/Dockerfile.postfix
-          - suffix: "-opendkim"
-            dockerfile: docker/Dockerfile.opendkim
     steps:
       - uses: actions/checkout@v4
         with:
