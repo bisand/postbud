@@ -1,8 +1,11 @@
 # rust:alpine targets musl natively, so the binary is static and the
 # runtime image can be scratch: no base OS, nothing to patch, nothing to
 # exploit. The built image is around 3 MB.
-FROM rust:alpine AS builder
-RUN apk add --no-cache musl-dev
+#
+# The tag is the toolchain in rust-toolchain.toml. The digest is what
+# actually gets built; bumping either is a commit.
+FROM rust:1.100.1-alpine3.25@sha256:f587195ee282d37eb3c3e28484e447e299e2ff1d397b88c97aa9aa69b2f79910 AS builder
+RUN apk add --no-cache musl-dev=1.2.6-r7
 WORKDIR /src
 COPY . .
 # The version the binary identifies as (shown in the admin UI). Set from

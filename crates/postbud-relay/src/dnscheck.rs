@@ -8,8 +8,9 @@
 //! minutes), a valid one every [`REVALIDATE_HOURS`] (DNS also breaks
 //! later, and a green badge that cannot turn red again is a lie).
 
-use hickory_resolver::TokioAsyncResolver;
-use hickory_resolver::error::{ResolveError, ResolveErrorKind};
+use hickory_resolver::TokioResolver;
+use hickory_resolver::net::NetError;
+use hickory_resolver::proto::rr::{Name, RData};
 use postbud_core::dnscheck::{self, Expected, Observed};
 use postbud_core::rdns;
 use sqlx::PgPool;
@@ -32,47 +33,64 @@ const TICK: Duration = Duration::from_secs(60);
 /// "No such records" is an ANSWER (the record is missing); a resolver
 /// or network failure is NOT (checking must be skipped, or an outage
 /// would be recorded as every domain suddenly losing its DNS).
-fn empty_if_absent<T>(result: Result<T, ResolveError>) -> Result<Option<T>, ResolveError> {
+fn empty_if_absent<T>(result: Result<T, NetError>) -> Result<Option<T>, NetError> {
     match result {
         Ok(v) => Ok(Some(v)),
-        Err(e) if matches!(e.kind(), ResolveErrorKind::NoRecordsFound { .. }) => Ok(None),
+        // NXDOMAIN and NODATA are both "no such record": an answer, not
+        // an outage. `is_nx_domain` is only the first of those.
+        Err(e) if e.is_no_records_found() => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-async fn txt(resolver: &TokioAsyncResolver, name: &str) -> Result<Vec<String>, ResolveError> {
+async fn txt(resolver: &TokioResolver, name: &str) -> Result<Vec<String>, NetError> {
     let lookup = empty_if_absent(resolver.txt_lookup(name).await)?;
     Ok(lookup
         .map(|l| {
-            l.iter()
-                .map(|record| {
+            l.answers()
+                .iter()
+                .filter_map(|record| {
+                    let RData::TXT(txt) = &record.data else {
+                        return None;
+                    };
                     // A long TXT record arrives as 255-byte chunks; the
                     // split is wire format, not content.
-                    record
-                        .txt_data()
-                        .iter()
-                        .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
-                        .collect::<Vec<_>>()
-                        .concat()
+                    Some(
+                        txt.txt_data
+                            .iter()
+                            .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+                            .collect::<Vec<_>>()
+                            .concat(),
+                    )
                 })
                 .collect()
         })
         .unwrap_or_default())
 }
 
-async fn mx(resolver: &TokioAsyncResolver, name: &str) -> Result<Vec<String>, ResolveError> {
+async fn mx(resolver: &TokioResolver, name: &str) -> Result<Vec<String>, NetError> {
     let lookup = empty_if_absent(resolver.mx_lookup(name).await)?;
     Ok(lookup
-        .map(|l| l.iter().map(|r| r.exchange().to_string()).collect())
+        .map(|l| {
+            l.answers()
+                .iter()
+                .filter_map(|record| {
+                    let RData::MX(mx) = &record.data else {
+                        return None;
+                    };
+                    Some(mx.exchange.to_string())
+                })
+                .collect()
+        })
         .unwrap_or_default())
 }
 
 /// Fetch everything the evaluation needs for one domain.
 pub async fn observe(
-    resolver: &TokioAsyncResolver,
+    resolver: &TokioResolver,
     domain: &str,
     dkim_selector: &str,
-) -> Result<Observed, ResolveError> {
+) -> Result<Observed, NetError> {
     let domain_txt = txt(resolver, domain).await?;
     let dkim_txt = txt(resolver, &format!("{dkim_selector}._domainkey.{domain}")).await?;
 
@@ -262,20 +280,25 @@ async fn probe_bounce_mailbox(
 /// Look up the relay's identity: forward addresses, their PTR names, and
 /// the greeting it answers with.
 pub async fn observe_relay(
-    resolver: &TokioAsyncResolver,
+    resolver: &TokioResolver,
     host: &str,
     smtp_host: &str,
     smtp_port: u16,
-) -> Result<rdns::Observed, ResolveError> {
+) -> Result<rdns::Observed, NetError> {
     let forward_ips: Vec<std::net::IpAddr> = empty_if_absent(resolver.lookup_ip(host).await)?
         .map(|l| l.iter().collect())
         .unwrap_or_default();
 
     let mut ptr_names = Vec::new();
     for ip in &forward_ips {
-        if let Some(lookup) = empty_if_absent(resolver.reverse_lookup(*ip).await)? {
-            for name in lookup.iter() {
-                let name = name.to_string().trim_end_matches('.').to_ascii_lowercase();
+        // 0.26 takes the PTR name, not the address. `Name::from(ip)` is
+        // the in-addr.arpa / ip6.arpa form.
+        if let Some(lookup) = empty_if_absent(resolver.reverse_lookup(Name::from(*ip)).await)? {
+            for record in lookup.answers() {
+                let RData::PTR(ptr) = &record.data else {
+                    continue;
+                };
+                let name = ptr.0.to_string().trim_end_matches('.').to_ascii_lowercase();
                 if !ptr_names.contains(&name) {
                     ptr_names.push(name);
                 }
@@ -293,7 +316,7 @@ pub async fn observe_relay(
 /// Check the relay's identity when due. Silent no-op when
 /// `RELAY_PUBLIC_HOST` is unset — an installation that has not told us
 /// what its relay should be called cannot be told it is wrong.
-async fn run_relay_check(pool: &PgPool, resolver: &TokioAsyncResolver) -> anyhow::Result<()> {
+async fn run_relay_check(pool: &PgPool, resolver: &TokioResolver) -> anyhow::Result<()> {
     let Ok(host) = std::env::var("RELAY_PUBLIC_HOST") else {
         return Ok(());
     };
@@ -329,7 +352,7 @@ async fn run_relay_check(pool: &PgPool, resolver: &TokioAsyncResolver) -> anyhow
 }
 
 /// Check every due domain once. Returns how many were checked.
-pub async fn run_due_checks(pool: &PgPool, resolver: &TokioAsyncResolver) -> anyhow::Result<usize> {
+pub async fn run_due_checks(pool: &PgPool, resolver: &TokioResolver) -> anyhow::Result<usize> {
     let due = postbud_db::domain::due_for_check(pool, RECHECK_MINUTES, REVALIDATE_HOURS).await?;
     let mut checked = 0;
     for d in due {
@@ -387,12 +410,32 @@ pub async fn run_due_checks(pool: &PgPool, resolver: &TokioAsyncResolver) -> any
 /// `DNS_RESOLVERS` overrides with a comma-separated list of IPs for
 /// installations that run their own; `DNS_RESOLVERS=system` restores the
 /// old behaviour deliberately.
-fn build_resolver() -> TokioAsyncResolver {
-    use hickory_resolver::config::{NameServerConfigGroup, ResolverConfig, ResolverOpts};
+fn build_resolver() -> TokioResolver {
+    use hickory_resolver::config::{
+        CLOUDFLARE, GOOGLE, NameServerConfig, ResolverConfig, ResolverOpts,
+    };
+    use hickory_resolver::net::runtime::TokioRuntimeProvider;
+
+    // `builder_with_config` starts from `ResolverOpts::default()`, not
+    // from the host's resolv.conf. The system path is the only one that
+    // reads that file, and only when asked.
+    let from = |config: ResolverConfig| {
+        TokioResolver::builder_with_config(config, TokioRuntimeProvider::default())
+            .with_options(ResolverOpts::default())
+            .build()
+            .expect("resolver configuration is static")
+    };
 
     match std::env::var("DNS_RESOLVERS").ok().as_deref() {
-        Some("system") => match TokioAsyncResolver::tokio_from_system_conf() {
-            Ok(r) => return r,
+        Some("system") => match TokioResolver::builder_tokio() {
+            Ok(builder) => match builder.build() {
+                Ok(resolver) => return resolver,
+                Err(e) => {
+                    eprintln!(
+                        "postbud: DNS_RESOLVERS=system but the resolver would not build ({e})"
+                    )
+                }
+            },
             Err(e) => eprintln!("postbud: DNS_RESOLVERS=system but no system config ({e})"),
         },
         Some(list) if !list.trim().is_empty() => {
@@ -401,11 +444,8 @@ fn build_resolver() -> TokioAsyncResolver {
                 .filter_map(|s| s.trim().parse().ok())
                 .collect();
             if !ips.is_empty() {
-                let group = NameServerConfigGroup::from_ips_clear(&ips, 53, true);
-                return TokioAsyncResolver::tokio(
-                    ResolverConfig::from_parts(None, Vec::new(), group),
-                    ResolverOpts::default(),
-                );
+                let name_servers = ips.into_iter().map(NameServerConfig::udp_and_tcp).collect();
+                return from(ResolverConfig::from_name_servers(name_servers));
             }
             eprintln!("postbud: DNS_RESOLVERS held no usable IPs; using the public default");
         }
@@ -413,13 +453,13 @@ fn build_resolver() -> TokioAsyncResolver {
     }
 
     // Cloudflare first, Google as the second name server: two operators,
-    // so one having a bad day does not stall verification.
-    let mut group = NameServerConfigGroup::cloudflare();
-    group.merge(NameServerConfigGroup::google());
-    TokioAsyncResolver::tokio(
-        ResolverConfig::from_parts(None, Vec::new(), group),
-        ResolverOpts::default(),
-    )
+    // so one having a bad day does not stall verification. UDP and TCP,
+    // port 53, which is what the old `NameServerConfigGroup` presets were.
+    let mut config = ResolverConfig::udp_and_tcp(&CLOUDFLARE);
+    for server in GOOGLE.udp_and_tcp() {
+        config.add_name_server(server);
+    }
+    from(config)
 }
 
 /// The background loop, spawned by the worker alongside delivery.
