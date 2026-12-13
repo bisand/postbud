@@ -1,0 +1,18 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "automerge": false,
+  "dependencyDashboard": true,
+  "prHourlyLimit": 2,
+  "packageRules": [
+    {
+      "description": "Every bump is reviewed against the changelog. Nothing merges itself.",
+      "matchPackageNames": ["*"],
+      "automerge": false
+    }
+  ]
+}

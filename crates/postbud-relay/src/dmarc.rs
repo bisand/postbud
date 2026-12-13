@@ -17,7 +17,7 @@
 
 use anyhow::{Context, anyhow};
 use futures::StreamExt as _;
-use mail_parser::{MessageParser, PartType};
+use mail_parser::{MessageParser, PartKind};
 use postbud_core::dmarc;
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -319,14 +319,24 @@ async fn handle_one(pool: &PgPool, session: &mut Session, uid: u32) -> anyhow::R
 /// when it looks like XML, so a covering note is not mistaken for a
 /// report.
 fn candidates(raw: &[u8]) -> Vec<Vec<u8>> {
-    let Some(message) = MessageParser::default().parse(raw) else {
+    let Some(message) = MessageParser::new().parse(raw) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for part in message.parts.iter() {
-        match &part.body {
-            PartType::Binary(data) | PartType::InlineBinary(data) => out.push(data.to_vec()),
-            PartType::Text(text) => {
+    // `parts()` is the whole tree, including parts of a nested message,
+    // which is what 0.11's `message.parts` walked. Binary and inline
+    // binary are the same thing here: the report is sniffed from the
+    // bytes, and 1.0's inline rule only changes which of the two a
+    // multipart/related image is.
+    for part in message.parts() {
+        match part.kind() {
+            PartKind::Binary | PartKind::InlineBinary => {
+                out.push(part.decoded().into_owned());
+            }
+            PartKind::Text => {
+                let Some(text) = part.text() else {
+                    continue;
+                };
                 let head = text.trim_start();
                 if head.starts_with("<?xml") || head.starts_with("<feedback") {
                     out.push(text.as_bytes().to_vec());
@@ -379,6 +389,10 @@ async fn connect(config: &Config) -> anyhow::Result<Session> {
     let mut roots = tokio_rustls::rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
+    // ring, not aws-lc: the alpine builder has no C toolchain. The
+    // deprecation is "this provider has no post-quantum algorithms",
+    // which one IMAP client to a configured mailbox does not need.
+    #[allow(deprecated)]
     let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
     let tls = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

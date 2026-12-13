@@ -1,0 +1,4 @@
+# The host's target/ is a gnu build. Copying it into the musl builder
+# makes cargo reuse the wrong objects. CI checks out a tree without it.
+target
+ui/admin/node_modules

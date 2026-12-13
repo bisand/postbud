@@ -11,20 +11,28 @@
 # and CVE tracking is theirs. The image is a handful of megabytes and
 # carries no build of ours.
 #
-# Pinned to a point release rather than a floating major: an image that
-# quietly changes Postfix version underneath a mail relay is not a
-# feature. Bumping it is a commit, and Stage 1 is where the new version
-# gets proven before it carries anything.
+# Pinned to a point release and a digest, and the apk lines to the exact
+# package versions that release carries. An image that quietly changes
+# Postfix underneath a mail relay is not a feature. Bumping any of it is
+# a commit.
 #
-# This is postfix 3.11 against the host relay's 3.10. Deliberate: the
-# staged pod exercises the new version against the real config before
-# cutover, so the alternative -- ship 3.10, then repeat the whole
-# verification later to gain 3.11 -- costs a second cycle for nothing.
-# 3.11 changes the milter_default_action DEFAULT from tempfail to
-# shutdown; this config sets it explicitly, so that is neutral here.
-FROM alpine:3.24.1
+# Alpine 3.25.0 / Postfix 3.11.8. 3.11.7 and 3.11.8 were read against the
+# checked-in sample and the pipe in master.cf.sample: no `>=` TLS bound
+# with a space, no `:include:` alias, no milter, and the pipe argv does
+# not expand `$user`. `alias_maps` is left at Postfix's default, which
+# 3.11.7 points at `$default_database_type` (lmdb on Alpine) instead of
+# `hash:`. The out-of-band main.cf is what actually runs; the sample does
+# not set `alias_maps`. 3.11 still changes `milter_default_action`'s
+# default from tempfail to shutdown; nothing here sets a milter, so that
+# default is unused.
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
-RUN apk add --no-cache postfix ca-certificates tzdata curl openssl \
+RUN apk add --no-cache \
+        postfix=3.11.8-r0 \
+        ca-certificates=20261020-r0 \
+        tzdata=2026f-r0 \
+        curl=8.23.0-r0 \
+        openssl=3.5.10-r0 \
     && adduser -D -H -s /sbin/nologin postbud \
     && rm -rf /var/cache/apk/*
 

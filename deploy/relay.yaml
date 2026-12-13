@@ -81,11 +81,12 @@ spec:
 
               # The spool OUTLIVES the image, and Alpine renumbers system
               # groups between releases -- postdrop moved from gid 101 to
-              # 102 between 3.23 and 3.24. The queue directories keep the
-              # old numeric group, so `maildrop`, which the setgid
-              # postdrop binary must write into, silently belongs to the
-              # wrong group after a base-image bump and local submission
-              # stops working.
+              # 102 between 3.23 and 3.24, and 3.25 may move it again. The
+              # queue directories keep the old numeric group, so
+              # `maildrop`, which the setgid postdrop binary must write
+              # into, silently belongs to the wrong group after a
+              # base-image bump and local submission stops working. The
+              # repair below is by name, so the number does not matter.
               #
               # `postfix set-permissions` repairs this, but also tries to
               # chown /etc/postfix and exits non-zero against a read-only
