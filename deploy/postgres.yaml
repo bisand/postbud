@@ -33,6 +33,35 @@ spec:
       labels:
         app: postgres
     spec:
+      # Non-root, so the image entrypoint never calls gosu. On kernels
+      # around 7.0.0-41 an AppArmor change (CVE-2026-90231, Launchpad
+      # #2172422) makes containerd's default profile drop signals
+      # between processes in a container, and gosu then spins at 100%
+      # CPU without ever starting Postgres. uid/gid 70 is the `postgres`
+      # user in postgres:18.7-alpine. The files on the existing volume
+      # are already that uid, because gosu used to drop to it; the
+      # entrypoint's init scripts run as the current user either way,
+      # and this pod mounts none of its own.
+      #
+      # fsGroup 70 with OnRootMismatch sets the volume's group once when
+      # the root does not already match, and does not walk the tree on
+      # later starts. Postgres itself needs no capabilities: 5432 is not
+      # a privileged port.
+      #
+      # `postbud-signals` has to be loaded on the node before this
+      # applies. It is containerd's default profile plus signal and
+      # ptrace-read within the profile. The pod will not start without
+      # it. containerd 2.3.8 fixes the bug in the runtime; this k3s does
+      # not ship that yet.
+      securityContext:
+        runAsUser: 70
+        runAsGroup: 70
+        runAsNonRoot: true
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        appArmorProfile:
+          type: Localhost
+          localhostProfile: postbud-signals
       containers:
         - name: postgres
           # 18.7 is the current 18.x minor. A dump/restore is not required
@@ -75,6 +104,13 @@ spec:
               command: ["pg_isready", "-U", "postbud"]
             initialDelaySeconds: 10
             periodSeconds: 10
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
