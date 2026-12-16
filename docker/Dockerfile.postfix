@@ -16,22 +16,24 @@
 # Postfix underneath a mail relay is not a feature. Bumping any of it is
 # a commit.
 #
-# Alpine 3.25.0 / Postfix 3.11.8. 3.11.7 and 3.11.8 were read against the
-# checked-in sample and the pipe in master.cf.sample: no `>=` TLS bound
-# with a space, no `:include:` alias, no milter, and the pipe argv does
-# not expand `$user`. `alias_maps` is left at Postfix's default, which
-# 3.11.7 points at `$default_database_type` (lmdb on Alpine) instead of
-# `hash:`. The out-of-band main.cf is what actually runs; the sample does
-# not set `alias_maps`. 3.11 still changes `milter_default_action`'s
-# default from tempfail to shutdown; nothing here sets a milter, so that
-# default is unused.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+# Alpine 3.25.1 / Postfix 3.11.8. 3.11.7 and 3.11.8 were read against the
+# checked-in sample and the pipe in master.cf.sample: no TLS protocol
+# bound (`>=` or `<=`, with or without a following space), no `:include:`
+# alias, no milter, and the pipe argv does not expand `$user`.
+# `alias_maps` is left at Postfix's default, which since 3.11 points at
+# `$default_database_type` (lmdb on Alpine) instead of `hash:`. The
+# out-of-band main.cf is what actually runs; the sample does not set
+# `alias_maps`. 3.11 still changes `milter_default_action`'s default
+# from tempfail to shutdown; nothing here sets a milter, so that default
+# is unused. 3.25.1 keeps curl at 8.24.0-r0; the other pins below are
+# the same versions 3.25.0 shipped, and they still resolve.
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 RUN apk add --no-cache \
         postfix=3.11.8-r0 \
         ca-certificates=20261020-r0 \
         tzdata=2026f-r0 \
-        curl=8.23.0-r0 \
+        curl=8.24.0-r0 \
         openssl=3.5.10-r0 \
     && adduser -D -H -s /sbin/nologin postbud \
     && rm -rf /var/cache/apk/*

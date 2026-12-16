@@ -102,8 +102,10 @@ spec:
 
               # The spool OUTLIVES the image, and Alpine renumbers system
               # groups between releases -- postdrop moved from gid 101 to
-              # 102 between 3.23 and 3.24, and 3.25 may move it again. The
-              # queue directories keep the old numeric group, so
+              # 102 between 3.23 and 3.24. 3.25.0 and 3.25.1 both keep
+              # postfix at uid 100 and postdrop at gid 102, which
+              # queue-report hardcodes below; a later base may move them
+              # again. The queue directories keep the old numeric group, so
               # `maildrop`, which the setgid postdrop binary must write
               # into, silently belongs to the wrong group after a
               # base-image bump and local submission stops working. The
