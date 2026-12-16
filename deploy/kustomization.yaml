@@ -47,4 +47,4 @@ images:
     newTag: v0.20.0
   - name: postbud-postfix
     newName: ghcr.io/bisand/postbud-postfix
-    newTag: v0.11.0
+    newTag: v0.22.0
