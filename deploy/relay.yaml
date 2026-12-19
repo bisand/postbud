@@ -58,14 +58,6 @@ spec:
       # No fsGroup: it makes every mounted volume group writable, which
       # Postfix rejects as an unsafe queue directory.
       #
-      # AppArmor, same kernel bug as Postgres (CVE-2026-90231). Postfix
-      # master signals its children, and containerd's default profile
-      # drops those signals. `postbud-signals` is that profile plus
-      # signal and ptrace-read within the profile, and it has to be
-      # loaded on the node before this applies or the pod does not
-      # start. containerd 2.3.8 fixes it in the runtime; this k3s does
-      # not ship that yet.
-      #
       # The prepare init and the postfix container stay root, on the
       # default capability set. Master binds port 25 on the host network
       # (NET_BIND_SERVICE) and setuids children to `postfix` (SETUID,
@@ -74,10 +66,6 @@ spec:
       # and the setgid `postdrop` binary would stop working, which is
       # how local submission enters the queue. The sidecars already drop
       # ALL and run as non-root; they do not bind port 25.
-      securityContext:
-        appArmorProfile:
-          type: Localhost
-          localhostProfile: postbud-signals
       initContainers:
         # A self-signed cert for inbound STARTTLS, generated per pod.
         # The host used Debian's snakeoil cert, which is also self-signed
