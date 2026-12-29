@@ -4,9 +4,9 @@
 #
 # The tag is the toolchain in rust-toolchain.toml. The digest is what
 # actually gets built; bumping either is a commit. This digest is
-# 1.100.1-alpine3.25 rebuilt on Alpine 3.25.1. musl-dev=1.2.6-r7 is
+# 1.101.0-alpine3.25 rebuilt on Alpine 3.25.1. musl-dev=1.2.6-r7 is
 # still the version that branch ships.
-FROM rust:1.100.1-alpine3.25@sha256:b8769b1979dc43609b76fbdedeef1cf9eab05958d18dea18cf8a73e6f50a4ba8 AS builder
+FROM rust:1.101.0-alpine3.25@sha256:fe64528d8717657eee4fabfeebf47335ac9e4f3b942008276853e8e0adb12c09 AS builder
 RUN apk add --no-cache musl-dev=1.2.6-r7
 WORKDIR /src
 COPY . .
